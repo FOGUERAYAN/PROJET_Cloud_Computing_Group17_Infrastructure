@@ -61,6 +61,7 @@ Noms partagés entre l'application et l'infrastructure. **On ne les modifie pas 
 | Tables | `profils`, `etapes`, `annonces`, `heures` | Hafsatou |
 | Tags obligatoires | `owner`, `project`, `environment` | Maroua |
 | ACR | créé dans le module `security` : `acrcap90prodfrc` (sorties `acr_name`, `acr_login_server`, `acr_id`) | Maroua |
+| Identité de la Function | identité managée **séparée** de celle de l'application (moindre privilège), créée dans le module `compute` (`id-cap90-prod-frc-func`) avec son compte de stockage d'exécution ; rôles : `Storage Table Data Contributor` et `Storage Blob Data Contributor` sur le compte de l'application, `Storage Blob Data Owner` sur son stockage d'exécution. Son `client_id` va dans `AZURE_CLIENT_ID` de la Function | Godwin |
 | Identité de l'application | identité managée **user-assigned** du module `security` (sorties `id`, `client_id`, `principal_id`) | Maroua |
 | Key Vault | `kv-cap90-prod-frc`, en RBAC, pare-feu `Deny` (autorisé : `snet-app` et les IP de `deployer_ips`) ; secret `secret-key` généré par Terraform ; sortie `key_vault_uri` | Maroua |
 | Remote state | groupe `rg-cap90-tfstate`, compte `sttfstatecap90gd`, conteneur `tfstate`, clé `prod.terraform.tfstate` (voir [bootstrap](docs/bootstrap-remote-state.md)) | Godwin |
