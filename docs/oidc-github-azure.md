@@ -18,7 +18,8 @@ Une identité managée est une ressource Azure ordinaire : elle ne demande que l
 |---|---|---|
 | Groupe de ressources | `rg-cap90-ci` | `francecentral`, séparé de `rg-cap90-prod-frc` pour ne pas être supprimé par un `terraform destroy` |
 | Identité managée | `id-cap90-github` | tags `owner`, `project`, `environment` |
-| Identifiant fédéré | `github-main` | sujet `repo:FOGUERAYAN/PROJET-Cloud_Computing_Group17:ref:refs/heads/main`, audience `api://AzureADTokenExchange` |
+| Identifiant fédéré | `github-main` | sujet `repo:FOGUERAYAN/PROJET-Cloud_Computing_Group17:ref:refs/heads/main` (ancien format, **insuffisant**, voir plus bas), audience `api://AzureADTokenExchange` |
+| Identifiant fédéré | `github-main-immuable` | sujet immuable `repo:<propriétaire>@<id>/<dépôt>@<id>:ref:refs/heads/main`, audience `api://AzureADTokenExchange` |
 
 ```
 az group create -n rg-cap90-ci -l francecentral \
@@ -36,7 +37,35 @@ az identity federated-credential create -g rg-cap90-ci --identity-name id-cap90-
 
 Le sujet limite l'accès au dépôt applicatif et à la branche `main` : un workflow d'un autre dépôt ou d'une autre branche n'obtient aucun jeton.
 
-## À faire ensuite
+## Piège : le sujet OIDC « immuable » de GitHub (28/11/2026)
+
+Le premier `publish` a échoué à la connexion avec `AADSTS700213: No matching federated identity record found for presented assertion subject`. GitHub envoie désormais, pour ce dépôt, un sujet qui contient les identifiants numériques du propriétaire et du dépôt (`repo:FOGUERAYAN@<id>/PROJET-Cloud_Computing_Group17@<id>:ref:refs/heads/main`) au lieu du nom seul. Il se lit avec :
+
+```
+gh api repos/FOGUERAYAN/PROJET-Cloud_Computing_Group17/actions/oidc/customization/sub
+```
+
+Solution : ajouter un second identifiant fédéré avec ce sujet exact (les identifiants numériques sont lus dans la réponse ci-dessus ou dans le message d'erreur du workflow).
+
+```
+az identity federated-credential create -g rg-cap90-ci --identity-name id-cap90-github \
+  --name github-main-immuable \
+  --issuer https://token.actions.githubusercontent.com \
+  --subject "<sujet immuable>" \
+  --audiences api://AzureADTokenExchange
+```
+
+Le sujet immuable est plus sûr : il reste valable si le dépôt est renommé ou transféré, et il empêche qu'un autre dépôt reprenne l'ancien nom pour obtenir un jeton.
+
+## Deux abonnements
+
+L'identité `id-cap90-github` est dans l'abonnement de Rayan (`rg-cap90-ci`), alors que l'ACR est dans celui de Godwin, qui déploie l'infrastructure (même tenant). Le secret `AZURE_SUBSCRIPTION_ID` du dépôt application pointe donc sur l'**abonnement de Godwin**. Le rôle `AcrPush` est attribué par Terraform (module `security`, variable `acr_push_principal_ids`, valeur : `principalId` de l'identité) et non à la main.
+
+## Résultat
+
+Le `publish` lancé à la main (`workflow_dispatch`) a réussi : l'image `acrcap90prodfrc.azurecr.io/cap90:<sha du commit>` est poussée.
+
+## À faire ensuite (déjà fait, conservé pour mémoire)
 
 1. Secrets GitHub du dépôt application : `AZURE_CLIENT_ID` (clientId de `id-cap90-github`), `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`. Ce ne sont pas des mots de passe, mais on les garde en secrets.
 2. Variable GitHub `ACR_NAME` : nom de l'ACR sans `.azurecr.io` (fourni par Maroua).
