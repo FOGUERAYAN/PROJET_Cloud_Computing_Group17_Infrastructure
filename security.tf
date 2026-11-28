@@ -27,7 +27,7 @@ module "monitoring" {
   tags                = local.tags
 
   alert_email = var.alert_email
-  health_url  = "http://cap90-prod-frc.francecentral.cloudapp.azure.com/health"
+  health_url  = "http://${module.network.app_fqdn}/health"
 }
 
 module "security" {
