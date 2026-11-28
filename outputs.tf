@@ -33,11 +33,6 @@ output "vm_name" {
   value       = module.compute.vm_name
 }
 
-output "vm_principal_id" {
-  description = "Identité managée de la VM (pour les rôles RBAC)"
-  value       = module.compute.principal_id
-}
-
 # À ajouter plus tard : nom de la Function.
 
 # --- Stockage (P3) : aucune clé exposée ---

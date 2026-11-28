@@ -1,18 +1,45 @@
 #cloud-config
-# Phase de test : nginx sur le port de l'app, avec une page /health pour la sonde du LB.
-# Sera remplacé par l'image Cap90 depuis l'ACR.
+# Démarrage de la VM : Docker + Azure CLI, puis lancement de l'image Cap90 depuis l'ACR.
+# Aucun mot de passe : tout passe par l'identité managée user-assigned de l'app (module security).
+# SECRET_KEY est lu dans le Key Vault au démarrage et passé au conteneur par variable d'environnement :
+# il n'est jamais écrit sur le disque ni affiché dans les journaux.
 package_update: true
 packages:
   - docker.io
 
 write_files:
-  - path: /opt/www/index.html
+  - path: /opt/cap90/start.sh
+    permissions: "0700"
     content: |
-      <h1>Cap90 - la VM repond derriere le Load Balancer</h1>
-  - path: /opt/www/health
-    content: |
-      ok
+      #!/bin/bash
+      set -euo pipefail
+
+      # Connexion avec l'identité de l'app (quelques essais : l'identité peut mettre un peu de temps à être prête)
+      for essai in 1 2 3 4 5 6 7 8 9 10; do
+        az login --identity --client-id "${client_id}" --output none && break
+        sleep 15
+      done
+
+      # Connexion à l'ACR (rôle AcrPull de l'identité)
+      for essai in 1 2 3 4 5 6 7 8 9 10; do
+        az acr login --name "${acr_name}" --output none && break
+        sleep 15
+      done
+
+      # Lecture du secret dans le Key Vault (rôle Key Vault Secrets User), gardé uniquement en mémoire
+      SECRET_KEY="$(az keyvault secret show --vault-name "${key_vault_name}" --name secret-key --query value -o tsv)"
+      export SECRET_KEY
+
+      docker rm -f cap90 >/dev/null 2>&1 || true
+      docker run -d --name cap90 --restart always \
+        -p ${app_port}:8000 \
+        -e STORAGE_MODE=azure \
+        -e AZURE_STORAGE_ACCOUNT_NAME="${storage_account_name}" \
+        -e AZURE_CLIENT_ID="${client_id}" \
+        -e SECRET_KEY \
+        "${app_image}"
 
 runcmd:
   - systemctl enable --now docker
-  - docker run -d --name web --restart always -p ${app_port}:80 -v /opt/www:/usr/share/nginx/html:ro nginx:alpine
+  - curl -sL https://aka.ms/InstallAzureCLIDeb | bash
+  - /opt/cap90/start.sh
