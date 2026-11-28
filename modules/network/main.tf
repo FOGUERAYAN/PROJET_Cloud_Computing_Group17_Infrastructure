@@ -1,5 +1,5 @@
-# Phase 1 : VNet + 2 sous-réseaux.
-# Phase 2 : NSG (ici), puis IP publique, Load Balancer, passerelle NAT.
+# Réseau : VNet, 3 sous-réseaux (app, data, func) et les NSG de app et data.
+# Le Load Balancer est dans lb.tf, la passerelle NAT dans nat.tf.
 
 resource "azurerm_virtual_network" "main" {
   name                = "vnet-${var.name_suffix}"
@@ -16,8 +16,8 @@ resource "azurerm_subnet" "app" {
   virtual_network_name = azurerm_virtual_network.main.name
   address_prefixes     = [var.subnet_app_prefix]
 
-  # Requis par les règles réseau du compte de stockage (module storage)
-  service_endpoints = ["Microsoft.Storage"]
+  # Requis par les règles réseau du stockage (Hafsatou) et du Key Vault (Maroua)
+  service_endpoints = ["Microsoft.Storage", "Microsoft.KeyVault"]
 }
 
 # Sous-réseau data : points de terminaison privés du stockage et du Key Vault
@@ -31,6 +31,26 @@ resource "azurerm_subnet" "data" {
 
   # Active le filtrage NSG sur le trafic vers les private endpoints
   private_endpoint_network_policies = "Enabled"
+}
+
+# Sous-réseau func : intégration VNet de la Function (plan Flex Consumption).
+# Délégué à Microsoft.App/environments (obligatoire pour Flex).
+# Service endpoint Storage : la Function passe le pare-feu du stockage d'Hafsatou.
+resource "azurerm_subnet" "func" {
+  name                 = "snet-func"
+  resource_group_name  = var.resource_group_name
+  virtual_network_name = azurerm_virtual_network.main.name
+  address_prefixes     = [var.subnet_func_prefix]
+  service_endpoints    = ["Microsoft.Storage"]
+
+  delegation {
+    name = "flex-consumption"
+
+    service_delegation {
+      name    = "Microsoft.App/environments"
+      actions = ["Microsoft.Network/virtualNetworks/subnets/join/action"]
+    }
+  }
 }
 
 # ---------- NSG snet-app : seulement le port de l'app depuis Internet ----------

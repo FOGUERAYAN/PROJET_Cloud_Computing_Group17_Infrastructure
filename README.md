@@ -49,18 +49,20 @@ Noms partagés entre l'application et l'infrastructure. **On ne les modifie pas 
 | Sonde de santé | `GET /health` → HTTP 200 (sonde HTTP du Load Balancer, port 8000) | Hafsatou |
 | Entrée publique | IP publique Standard et Load Balancer Standard : **port 80 public → port 8000 de la VM**, en HTTP. Nom DNS `cap90-prod-frc.francecentral.cloudapp.azure.com`, sortie racine `app_url` | Godwin |
 | Sortie Internet de la VM | passerelle NAT sur `snet-app` ; la VM n'a pas d'IP publique ; `disable_outbound_snat = true` sur la règle du LB | Godwin |
-| Image Docker | `<acr>.azurecr.io/cap90:<sha du commit>` (un tag par commit, pas de `latest`). Utilisateur non root, port 8000. Nom de l'ACR *à définir* (variable GitHub `ACR_NAME`) | Hafsatou / Maroua |
+| Image Docker | `acrcap90prodfrc.azurecr.io/cap90:<sha du commit>` (un tag par commit, pas de `latest`). Utilisateur non root, port 8000. | Hafsatou / Maroua |
 | VNet | `10.0.0.0/16` | Godwin |
 | Sous-réseau app | `snet-app` `10.0.1.0/24` | Godwin |
 | Sous-réseau data | `snet-data` `10.0.2.0/24` | Godwin |
-| Service endpoint | `Microsoft.Storage` sur `snet-app` et `snet-data` ; network policies activées sur `snet-data` (PR réseau de Godwin, à merger **avant** celle du stockage) | Godwin |
+| Sous-réseau Function | `snet-func` `10.0.3.0/24`, délégué à `Microsoft.App/environments` (Function Flex Consumption intégrée au VNet), service endpoint `Microsoft.Storage`, pas de NSG ; sortie `subnet_func_id` | Godwin |
+| Service endpoint | `Microsoft.Storage` sur `snet-app`, `snet-data` et `snet-func`, `Microsoft.KeyVault` sur `snet-app` ; network policies activées sur `snet-data` (PR réseau de Godwin, à merger **avant** celle du stockage) | Godwin |
 | Private endpoints | `blob` et `table` du compte de stockage, dans `snet-data`, avec les zones DNS privées `privatelink.blob.core.windows.net` et `privatelink.table.core.windows.net` ; le NSG de `snet-data` protège les deux | Hafsatou / Godwin |
 | Compte de stockage | `stcap90prodfrc` (`st` + `name_prefix` + `frc`, avec `name_prefix = "cap90prod"`), réplication ZRS (disponibilité vérifiée en `francecentral` sur l'abonnement) | Hafsatou |
 | Conteneurs Blob | `coffre`, `annonces-photos`, `medias-lille` | Hafsatou |
 | Tables | `profils`, `etapes`, `annonces`, `heures` | Hafsatou |
 | Tags obligatoires | `owner`, `project`, `environment` | Maroua |
-| ACR | créé dans le module `security` ; nom *à définir* (prioritaire : débloque `ACR_NAME` pour la CI et le *login server* pour la VM) | Maroua |
-| Key Vault | nom *à définir* | Maroua |
+| ACR | créé dans le module `security` : `acrcap90prodfrc` (sorties `acr_name`, `acr_login_server`, `acr_id`) | Maroua |
+| Identité de l'application | identité managée **user-assigned** du module `security` (sorties `id`, `client_id`, `principal_id`) | Maroua |
+| Key Vault | `kv-cap90-prod-frc`, en RBAC, pare-feu `Deny` (autorisé : `snet-app` et les IP de `deployer_ips`) ; secret `secret-key` généré par Terraform ; sortie `key_vault_uri` | Maroua |
 | Remote state | groupe `rg-cap90-tfstate`, compte `sttfstatecap90gd`, conteneur `tfstate`, clé `prod.terraform.tfstate` (voir [bootstrap](docs/bootstrap-remote-state.md)) | Godwin |
 
 ### Variables d'environnement du conteneur
@@ -80,13 +82,23 @@ Noms partagés entre l'application et l'infrastructure. **On ne les modifie pas 
 | Sortie | Fournie par |
 |---|---|
 | `module.network.subnet_app_id`, `module.network.subnet_data_id`, `module.network.lb_backend_pool_id`, `module.network.app_fqdn` (et `azurerm_resource_group.main` pour le groupe de ressources) ; sortie racine `app_url` | Godwin |
-| `module.security.app_identity_principal_id` | Maroua |
-| nom et *login server* de l'ACR (noms des sorties *à confirmer*) | Maroua |
+| `module.security.app_identity_id`, `module.security.app_identity_client_id`, `module.security.app_identity_principal_id` | Maroua |
+| `module.security.acr_name`, `module.security.acr_login_server`, `module.security.key_vault_uri`, `module.security.key_vault_name`, `module.monitoring.app_insights_connection_string` (sensible) | Maroua |
+| `module.network.subnet_func_id` (à ajouter dans `allowed_subnet_ids` du module `storage`) | Godwin |
+| `module.compute.vm_name`, `module.compute.vm_private_ip`, `module.compute.principal_id` ; sorties racine `vm_name` et `vm_principal_id` | Godwin |
 | `storage_account_name`, `storage_account_id`, `primary_blob_endpoint`, `container_names`, `table_names` | Hafsatou |
 
-Variable racine `deployer_ips` (`list(string)`) : IP du déployeur autorisées sur le compte de stockage. Elle est créée dans la PR du module `storage` (sinon `tflint` signale une variable inutilisée), saisie **sans `/32`** (Azure refuse ce suffixe) et renseignée **hors Git** (`TF_VAR_deployer_ips='["x.x.x.x"]'`).
+Variable racine `deployer_ips` (`list(string)`) : IP du déployeur autorisées sur le compte de stockage. Elle est **déjà déclarée à la racine** (`security.tf`, PR #22) : la PR du module `storage` la réutilise sans la redéclarer. Saisie **sans `/32`** (Azure refuse ce suffixe) et renseignée **hors Git** (`TF_VAR_deployer_ips='["x.x.x.x"]'`).
 
 Le câblage du module `storage` dans le `main.tf` racine est fait par Hafsatou, avec les noms de Godwin (`module.network.subnet_data_id`, `module.network.subnet_app_id`, `azurerm_resource_group.main`). Ordre de merge : réseau (Godwin), puis stockage (Hafsatou), sinon l'`apply` du stockage échoue.
+
+### Calcul (module `compute`)
+
+- VM Ubuntu 24.04 Gen2 `vm-cap90-prod-frc` (`Standard_F1als_v7`, la série B est bloquée sur Azure for Students), carte réseau dans `snet-app` **sans IP publique**, membre du pool `bepool-app`. Aucun port 22 ouvert : la clé SSH est générée par Terraform (`tls_private_key`, présente uniquement dans le state) et l'accès d'urgence se fait par la console série.
+- **VM Spot** (`priority = "Spot"`, `eviction_policy = "Deallocate"`, `max_bid_price = -1`) : Azure for Students a un quota de 0 vCPU sur la famille `Falsv7` (demande d'augmentation refusée), mais 3 vCPU de quota *low-priority* utilisables en Spot. En cas d'éviction la VM est éteinte, pas supprimée : l'application est indisponible jusqu'à `az vm start`. Vérifier que la VM tourne avant la démo.
+- Identité : `SystemAssigned` pour l'instant. Elle doit passer en `UserAssigned` avec `identity_ids = [module.security.app_identity_id]` quand le module `security` sera mergé, et `vm_principal_id` doit alors venir de `module.security.app_identity_principal_id`.
+- Phase de test : le `cloud-init` lance nginx sur le port 8000 avec une page `/health`, pour valider Internet → LB → NSG → VM avant l'image Cap90 de l'ACR.
+- La VM a besoin de la sortie NAT (installation de Docker, puis pull de l'image) : LB, NAT et VM sont appliqués ensemble.
 
 ### Notes
 

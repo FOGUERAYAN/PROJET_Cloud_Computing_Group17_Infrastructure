@@ -25,12 +25,19 @@ Projet Cloud Computing, JUNIA ISEN, équipe 17. Rendu : 7 décembre 2026.
 
 - Réplication **ZRS** conservée : sa disponibilité en `francecentral` a été vérifiée par Godwin sur l'abonnement de l'équipe, sans restriction.
 - Private endpoint pour le **Blob** et, sur proposition de Godwin, un second pour les **Tables**, afin que tout le trafic de données passe par `snet-data`, protégé par le même NSG.
-- La variable racine `deployer_ips` est créée dans la PR de Hafsatou (sinon `tflint` signale une variable inutilisée). Les IP se saisissent **sans `/32`**, car Azure refuse ce suffixe dans `ip_rules`. La valeur est fournie hors Git (`TF_VAR_deployer_ips`).
+- La variable racine `deployer_ips` est déjà déclarée dans `security.tf` (PR #22 de Maroua) : le module de Hafsatou la réutilise sans la redéclarer. Les IP se saisissent **sans `/32`**, car Azure refuse ce suffixe dans `ip_rules`. La valeur est fournie hors Git (`TF_VAR_deployer_ips`).
 - Hafsatou câble son module dans le `main.tf` racine, avec les noms de Godwin : `module.network.subnet_data_id`, `module.network.subnet_app_id` et `azurerm_resource_group.main`.
 
 ## 4. Conception du calcul
 
-*(Godwin)*
+*(Godwin. Éléments déjà en place, à rédiger)*
+
+- VM Ubuntu 24.04 Gen2 `Standard_F1als_v7` (la série B est bloquée sur Azure for Students), disque NVMe, sans IP publique, dans `snet-app` et membre du pool du Load Balancer.
+- Pas de port 22 : clé SSH générée par Terraform (`tls_private_key`), accès d'urgence par la console série (boot diagnostics). La clé privée n'est que dans le state (backend distant protégé), jamais dans Git.
+- Identité managée `SystemAssigned` en attendant le module `security` ; elle doit passer en `UserAssigned` (identité de Maroua) pour que les rôles Storage et Key Vault s'appliquent à la bonne identité.
+- Phase de test : `cloud-init` installe Docker et lance nginx sur le port 8000 avec `/health`, pour valider toute la chaîne avant l'image Cap90.
+- **Quota et VM Spot.** L'`apply` a créé le LB, la NAT et le service endpoint, mais pas la VM : l'abonnement Azure for Students a un quota de 0 vCPU sur la famille `Falsv7` (francecentral), la demande d'augmentation a été refusée automatiquement et les autres tailles sont soit sans quota, soit bloquées (`NotAvailableForSubscription`). Le plan ne détectait pas ce quota. Solution retenue (PR #18) : une VM **Spot** de même taille, qui consomme le quota *low-priority* (3 vCPU). Paramètres : `eviction_policy = "Deallocate"` (éviction = VM éteinte, pas supprimée, redémarrage par `az vm start`) et `max_bid_price = -1` (jamais plus que le prix normal).
+- **Validation de la chaîne réseau (27/11/2026).** Après l'`apply` de la VM Spot, `http://cap90-prod-frc.francecentral.cloudapp.azure.com` répond 200 sur `/` (page nginx de test) et sur `/health` (sonde du Load Balancer). Cela valide de bout en bout Internet → IP publique → Load Balancer (80 → 8000) → NSG → VM sans IP publique, ainsi que la sortie par la passerelle NAT (installation de Docker et téléchargement de l'image nginx au démarrage). Le port 8000 n'est pas joignable directement sur le nom DNS : seul le port 80 du Load Balancer est exposé. L'image Cap90 de l'ACR remplacera nginx une fois l'identité et l'ACR de Maroua mergés.
 
 ## 5. Conception du réseau
 
@@ -86,20 +93,27 @@ Le propriétaire des dépôts garde la possibilité de contourner ces règles po
 
 Le workflow `publish.yml` publie l'image dans l'Azure Container Registry après une CI verte sur `main` (ou à la demande). L'authentification GitHub → Azure se fait par **OIDC** (`azure/login`), sans mot de passe : un identifiant fédéré limite l'accès au dépôt applicatif et à la branche `main`. Le workflow s'ignore tant que le nom de l'ACR n'est pas défini. Le détail des actions manuelles est dans [`oidc-github-azure.md`](oidc-github-azure.md).
 
-*Captures d'écran à insérer : pipelines verts, règle de protection, PR en attente de review, réglages de merge, identifiant fédéré.*
+*Captures d'écran à insérer : pipelines verts, règle de protection, PR en attente de review, réglages de merge, identifiant fédéré, page de test de la VM derrière le Load Balancer.*
 
 ## 7. Sécurité, gouvernance et supervision
 
 *(Maroua. Décisions à intégrer)*
 
-- L'ACR est créé dans le module `security`. Son nom et son *login server* (sortie du module) sont attendus par Rayan (variable `ACR_NAME` du workflow de publication) et par Godwin (VM) : c'est prioritaire.
+- L'ACR `acrcap90prodfrc` est créé dans le module `security` (sorties `acr_name` et `acr_login_server`), utilisé par Rayan (variable `ACR_NAME` du workflow de publication, rôle `AcrPush` pour la CI) et par Godwin (VM).
 - Rôles de l'identité de l'application sur le stockage : `Storage Blob Data Contributor`, `Storage Table Data Contributor` et `Storage Blob Delegator` (liens de partage de 24 h en User Delegation SAS).
-- Key Vault : s'il est limité par un service endpoint plutôt que par un private endpoint dans `snet-data`, il faudra ajouter `Microsoft.KeyVault` en service endpoint sur `snet-app` (à trancher avec Godwin).
-- `SECRET_KEY` de l'application injectée depuis le Key Vault ; chaîne de connexion Application Insights ; choix de l'identité system-assigned ou user-assigned (à confirmer).
+- Key Vault `kv-cap90-prod-frc` en RBAC (pas d'*access policies*), pare-feu `Deny` : seuls `snet-app` (service endpoint `Microsoft.KeyVault`, PR #16) et les IP de `deployer_ips` sont autorisés. Le déployeur a `Key Vault Secrets Officer` (écriture du secret), l'application seulement `Key Vault Secrets User` (lecture). La suppression définitive n'est pas protégée (`purge_protection_enabled = false`), volontairement, pour permettre un `destroy` puis un redéploiement. Les journaux d'audit partent vers Log Analytics.
+- ACR en SKU Basic, compte admin désactivé : l'application a `AcrPull` et la CI `AcrPush` (variable `acr_push_principal_ids`, identité `id-cap90-github`), sans mot de passe. Limite : l'accès réseau reste public (le SKU Basic n'a pas de réseau privé).
+- `SECRET_KEY` générée par Terraform (`random_password`) et stockée dans le Key Vault, jamais dans le code ni dans un `.tfvars`. Elle est aussi présente dans le state, protégé (backend distant, accès restreint).
+- Variables à fournir hors Git pour l'apply : `TF_VAR_alert_email`, `TF_VAR_deployer_ips` (sans `/32`, avec l'IP de la personne qui applique, sinon l'écriture du secret échoue) et `TF_VAR_acr_push_principal_ids`.
+- Supervision (module `monitoring`) : Log Analytics (quota de 0,5 Go par jour), Application Insights, Action Group par e-mail, test de disponibilité de `/health` toutes les 5 minutes, alertes sur la disponibilité, les requêtes en échec et la latence, budget mensuel et tableau de bord. À vérifier à l'apply : `plan` non lancé au moment de la PR, et la date de début du budget (`2026-11-01`) peut être refusée si l'apply a lieu après novembre.
+- La Policy de tags obligatoires est prévue dans une PR séparée.
+- `SECRET_KEY` de l'application injectée depuis le Key Vault ; chaîne de connexion Application Insights ; identité managée **user-assigned** (décision de Maroua) ; les rôles Storage sont attribués par le module de Hafsatou à partir de `module.security.app_identity_principal_id`.
 
 ## 8. Analyse des coûts
 
 *(Maroua. Éléments déjà connus à intégrer)*
+
+- Calcul : la VM est en Spot (même taille `Standard_F1als_v7`), nettement moins chère qu'une VM à la demande ; elle est aussi la seule option possible avec le quota de l'abonnement étudiant.
 
 - Réseau : la passerelle NAT Standard coûte environ 33 $ par mois, plus son IP publique ; le Load Balancer Standard et son IP publique s'ajoutent. L'`apply` est fait avec la VM, puis un `destroy` est prévu après la correction, pour limiter la consommation du crédit Azure for Students.
 - Alternative à étudier : une *outbound rule* sur le Load Balancer donnerait la sortie Internet sans passerelle NAT, pour un coût moindre, avec le risque d'épuisement des ports SNAT.
@@ -115,8 +129,10 @@ Le workflow `publish.yml` publie l'image dans l'Azure Container Registry après 
 - **Dépendances entre membres.** Le nom de l'ACR bloque à la fois la publication de l'image et la configuration de la VM ; la PR réseau doit être mergée avant celle du stockage. Un contrat d'interface écrit et mis à jour dès le début a limité les écarts de noms entre l'application et l'infrastructure, mais ces dépendances d'ordre restent à planifier.
 - **Contrat d'interface.** Les noms de variables d'environnement de l'application ne correspondaient pas à ceux prévus au départ (`STORAGE_ACCOUNT_NAME` devenu `AZURE_STORAGE_ACCOUNT_NAME`, ajout de `STORAGE_MODE` et `SECRET_KEY`) : le contrat a été aligné sur le code.
 - **Points de sécurité applicatifs restant à traiter** : pas de protection CSRF sur les formulaires et pas de cookie de session `Secure` ; le risque est limité (pas de mot de passe) mais à documenter.
+- **Function dans le VNet.** Choix de Flex Consumption avec un sous-réseau dédié `snet-func` (délégué à `Microsoft.App/environments`, service endpoint `Microsoft.Storage`) plutôt que d'ouvrir le pare-feu du stockage à une Function hors VNet. Sa disponibilité sur l'abonnement a été vérifiée avant par Godwin avec une Function de test. `snet-func` n'a pas de NSG.
 - **Application exposée en HTTP clair.** L'entrée publique est le port 80 du Load Balancer, redirigé vers le port 8000 de la VM, sans TLS ni redirection vers HTTPS. C'est cohérent avec le périmètre du projet, mais un déploiement réel demanderait un certificat et un point d'entrée HTTPS (ou un service frontal dédié).
 - **Règles de sortie par défaut.** Seules les règles entrantes sont restreintes par les NSG ; le trafic sortant reste ouvert (accès à l'ACR, à Internet).
+- **Quota de l'abonnement et VM Spot.** Le quota de calcul à 0 sur la famille de VM choisie n'était visible qu'à l'`apply`. Avec une VM Spot, Azure peut éteindre la VM s'il manque de capacité : l'application est alors indisponible jusqu'à son redémarrage, ce qui est acceptable pour ce projet mais pas pour une production. Une VM à la demande ou un VMSS avec plusieurs instances serait préférable avec un quota normal.
 - **Validation réelle.** Les vérifications faites en CI et en local (`terraform validate`, `tflint`, tests) ne remplacent pas un `apply` : la création des tables par l'API ARM et les liens de partage 24 h en User Delegation SAS ne seront confirmés qu'une fois l'infrastructure déployée.
 
 ## 10. Annexes
@@ -129,6 +145,7 @@ Le workflow `publish.yml` publie l'image dans l'Azure Container Registry après 
 |---|---|---|---|
 | 24/11/2026 | Remote state (groupe, compte de stockage, conteneur) | Godwin | [`bootstrap-remote-state.md`](bootstrap-remote-state.md) |
 | 25/11/2026 | Tentative d'application Entra ID (refusée), puis groupe `rg-cap90-ci`, identité `id-cap90-github` et identifiant fédéré | Rayan | [`oidc-github-azure.md`](oidc-github-azure.md) |
+| 27/11/2026 | `apply` partiel : LB, NAT et service endpoint Key Vault créés ; création de la VM refusée (quota 0 vCPU), test manuel d'une VM Spot dans un groupe temporaire `rg-test-spot` (supprimé), demande d'augmentation de quota refusée | Godwin | PR #15 et #18 |
 
 ### B. Usage d'assistants d'intelligence artificielle
 
