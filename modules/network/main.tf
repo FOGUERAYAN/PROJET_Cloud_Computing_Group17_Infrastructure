@@ -80,7 +80,7 @@ resource "azurerm_subnet_network_security_group_association" "app" {
   network_security_group_id = azurerm_network_security_group.app.id
 }
 
-# ---------- NSG snet-data : 443 depuis snet-app uniquement ----------
+# ---------- NSG snet-data : 443 depuis snet-app et snet-func uniquement ----------
 # La règle Deny-VNet-Inbound (4000) passe avant la règle par défaut AllowVnetInBound (65000),
 # sinon tout le VNet pourrait joindre snet-data.
 resource "azurerm_network_security_group" "data" {
@@ -98,6 +98,19 @@ resource "azurerm_network_security_group" "data" {
     source_port_range          = "*"
     destination_port_range     = "443"
     source_address_prefix      = var.subnet_app_prefix
+    destination_address_prefix = var.subnet_data_prefix
+  }
+
+  # La Function (snet-func, intégration VNet Flex) atteint le blob par le private endpoint de snet-data
+  security_rule {
+    name                       = "Allow-HTTPS-From-Func"
+    priority                   = 110
+    direction                  = "Inbound"
+    access                     = "Allow"
+    protocol                   = "Tcp"
+    source_port_range          = "*"
+    destination_port_range     = "443"
+    source_address_prefix      = var.subnet_func_prefix
     destination_address_prefix = var.subnet_data_prefix
   }
 
