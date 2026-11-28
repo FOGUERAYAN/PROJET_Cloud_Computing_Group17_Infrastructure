@@ -47,6 +47,10 @@ resource "azurerm_application_insights_standard_web_test" "health" {
   tags = merge(var.tags, {
     "hidden-link:${azurerm_application_insights.this.id}" = "Resource"
   })
+
+  lifecycle {
+    ignore_changes = [tags]
+  }
 }
 
 # ---------- Alerte 1 : disponibilité ----------
