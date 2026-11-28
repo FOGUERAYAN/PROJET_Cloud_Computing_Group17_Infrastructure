@@ -53,15 +53,16 @@ Noms partagés entre l'application et l'infrastructure. **On ne les modifie pas 
 | VNet | `10.0.0.0/16` | Godwin |
 | Sous-réseau app | `snet-app` `10.0.1.0/24` | Godwin |
 | Sous-réseau data | `snet-data` `10.0.2.0/24` | Godwin |
-| Service endpoint | `Microsoft.Storage` sur `snet-app` et `snet-data` ; network policies activées sur `snet-data` (PR réseau de Godwin, à merger **avant** celle du stockage) | Godwin |
+| Sous-réseau Function | `snet-func` `10.0.3.0/24`, délégué à `Microsoft.App/environments` (Function Flex Consumption intégrée au VNet), service endpoint `Microsoft.Storage`, pas de NSG ; sortie `subnet_func_id` | Godwin |
+| Service endpoint | `Microsoft.Storage` sur `snet-app`, `snet-data` et `snet-func`, `Microsoft.KeyVault` sur `snet-app` ; network policies activées sur `snet-data` (PR réseau de Godwin, à merger **avant** celle du stockage) | Godwin |
 | Private endpoints | `blob` et `table` du compte de stockage, dans `snet-data`, avec les zones DNS privées `privatelink.blob.core.windows.net` et `privatelink.table.core.windows.net` ; le NSG de `snet-data` protège les deux | Hafsatou / Godwin |
 | Compte de stockage | `stcap90prodfrc` (`st` + `name_prefix` + `frc`, avec `name_prefix = "cap90prod"`), réplication ZRS (disponibilité vérifiée en `francecentral` sur l'abonnement) | Hafsatou |
 | Conteneurs Blob | `coffre`, `annonces-photos`, `medias-lille` | Hafsatou |
 | Tables | `profils`, `etapes`, `annonces`, `heures` | Hafsatou |
 | Tags obligatoires | `owner`, `project`, `environment` | Maroua |
-| ACR | créé dans le module `security` : `acrcap90prodfrc` (sorties `acr_name` et `login_server`) | Maroua |
+| ACR | créé dans le module `security` : `acrcap90prodfrc` (sorties `acr_name`, `acr_login_server`, `acr_id`) | Maroua |
 | Identité de l'application | identité managée **user-assigned** du module `security` (sorties `id`, `client_id`, `principal_id`) | Maroua |
-| Key Vault | en RBAC, accès restreint à `snet-app` et aux IP de l'équipe ; nom *à définir* | Maroua |
+| Key Vault | `kv-cap90-prod-frc`, en RBAC, pare-feu `Deny` (autorisé : `snet-app` et les IP de `deployer_ips`) ; secret `secret-key` généré par Terraform ; sortie `key_vault_uri` | Maroua |
 | Remote state | groupe `rg-cap90-tfstate`, compte `sttfstatecap90gd`, conteneur `tfstate`, clé `prod.terraform.tfstate` (voir [bootstrap](docs/bootstrap-remote-state.md)) | Godwin |
 
 ### Variables d'environnement du conteneur
@@ -81,12 +82,13 @@ Noms partagés entre l'application et l'infrastructure. **On ne les modifie pas 
 | Sortie | Fournie par |
 |---|---|
 | `module.network.subnet_app_id`, `module.network.subnet_data_id`, `module.network.lb_backend_pool_id`, `module.network.app_fqdn` (et `azurerm_resource_group.main` pour le groupe de ressources) ; sortie racine `app_url` | Godwin |
-| `module.security.app_identity_id`, `module.security.app_identity_client_id`, `module.security.app_identity_principal_id` (noms exacts à confirmer à l'ouverture de la PR) | Maroua |
-| `acr_name` et `login_server` de l'ACR (noms exacts à confirmer) | Maroua |
+| `module.security.app_identity_id`, `module.security.app_identity_client_id`, `module.security.app_identity_principal_id` | Maroua |
+| `module.security.acr_name`, `module.security.acr_login_server`, `module.security.key_vault_uri`, `module.security.key_vault_name`, `module.monitoring.app_insights_connection_string` (sensible) | Maroua |
+| `module.network.subnet_func_id` (à ajouter dans `allowed_subnet_ids` du module `storage`) | Godwin |
 | `module.compute.vm_name`, `module.compute.vm_private_ip`, `module.compute.principal_id` ; sorties racine `vm_name` et `vm_principal_id` | Godwin |
 | `storage_account_name`, `storage_account_id`, `primary_blob_endpoint`, `container_names`, `table_names` | Hafsatou |
 
-Variable racine `deployer_ips` (`list(string)`) : IP du déployeur autorisées sur le compte de stockage. Elle est créée dans la PR du module `storage` (sinon `tflint` signale une variable inutilisée), saisie **sans `/32`** (Azure refuse ce suffixe) et renseignée **hors Git** (`TF_VAR_deployer_ips='["x.x.x.x"]'`).
+Variable racine `deployer_ips` (`list(string)`) : IP du déployeur autorisées sur le compte de stockage. Elle est **déjà déclarée à la racine** (`security.tf`, PR #22) : la PR du module `storage` la réutilise sans la redéclarer. Saisie **sans `/32`** (Azure refuse ce suffixe) et renseignée **hors Git** (`TF_VAR_deployer_ips='["x.x.x.x"]'`).
 
 Le câblage du module `storage` dans le `main.tf` racine est fait par Hafsatou, avec les noms de Godwin (`module.network.subnet_data_id`, `module.network.subnet_app_id`, `azurerm_resource_group.main`). Ordre de merge : réseau (Godwin), puis stockage (Hafsatou), sinon l'`apply` du stockage échoue.
 
