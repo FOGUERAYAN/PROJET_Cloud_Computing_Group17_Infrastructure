@@ -25,7 +25,7 @@ Projet Cloud Computing, JUNIA ISEN, équipe 17. Rendu : 7 décembre 2026.
 
 - Réplication **ZRS** conservée : sa disponibilité en `francecentral` a été vérifiée par Godwin sur l'abonnement de l'équipe, sans restriction.
 - Private endpoint pour le **Blob** et, sur proposition de Godwin, un second pour les **Tables**, afin que tout le trafic de données passe par `snet-data`, protégé par le même NSG.
-- La variable racine `deployer_ips` est créée dans la PR de Hafsatou (sinon `tflint` signale une variable inutilisée). Les IP se saisissent **sans `/32`**, car Azure refuse ce suffixe dans `ip_rules`. La valeur est fournie hors Git (`TF_VAR_deployer_ips`).
+- La variable racine `deployer_ips` est déjà déclarée dans `security.tf` (PR #22 de Maroua) : le module de Hafsatou la réutilise sans la redéclarer. Les IP se saisissent **sans `/32`**, car Azure refuse ce suffixe dans `ip_rules`. La valeur est fournie hors Git (`TF_VAR_deployer_ips`).
 - Hafsatou câble son module dans le `main.tf` racine, avec les noms de Godwin : `module.network.subnet_data_id`, `module.network.subnet_app_id` et `azurerm_resource_group.main`.
 
 ## 4. Conception du calcul
@@ -99,9 +99,14 @@ Le workflow `publish.yml` publie l'image dans l'Azure Container Registry après 
 
 *(Maroua. Décisions à intégrer)*
 
-- L'ACR `acrcap90prodfrc` est créé dans le module `security` (sorties `acr_name` et `login_server`), utilisé par Rayan (variable `ACR_NAME` du workflow de publication, rôle `AcrPush` pour la CI) et par Godwin (VM).
+- L'ACR `acrcap90prodfrc` est créé dans le module `security` (sorties `acr_name` et `acr_login_server`), utilisé par Rayan (variable `ACR_NAME` du workflow de publication, rôle `AcrPush` pour la CI) et par Godwin (VM).
 - Rôles de l'identité de l'application sur le stockage : `Storage Blob Data Contributor`, `Storage Table Data Contributor` et `Storage Blob Delegator` (liens de partage de 24 h en User Delegation SAS).
-- Key Vault en RBAC, restreint à `snet-app` et aux IP de l'équipe. Le service endpoint `Microsoft.KeyVault` a été ajouté sur `snet-app` (PR #16) ; le Key Vault doit déclarer ce sous-réseau dans ses règles réseau.
+- Key Vault `kv-cap90-prod-frc` en RBAC (pas d'*access policies*), pare-feu `Deny` : seuls `snet-app` (service endpoint `Microsoft.KeyVault`, PR #16) et les IP de `deployer_ips` sont autorisés. Le déployeur a `Key Vault Secrets Officer` (écriture du secret), l'application seulement `Key Vault Secrets User` (lecture). La suppression définitive n'est pas protégée (`purge_protection_enabled = false`), volontairement, pour permettre un `destroy` puis un redéploiement. Les journaux d'audit partent vers Log Analytics.
+- ACR en SKU Basic, compte admin désactivé : l'application a `AcrPull` et la CI `AcrPush` (variable `acr_push_principal_ids`, identité `id-cap90-github`), sans mot de passe. Limite : l'accès réseau reste public (le SKU Basic n'a pas de réseau privé).
+- `SECRET_KEY` générée par Terraform (`random_password`) et stockée dans le Key Vault, jamais dans le code ni dans un `.tfvars`. Elle est aussi présente dans le state, protégé (backend distant, accès restreint).
+- Variables à fournir hors Git pour l'apply : `TF_VAR_alert_email`, `TF_VAR_deployer_ips` (sans `/32`, avec l'IP de la personne qui applique, sinon l'écriture du secret échoue) et `TF_VAR_acr_push_principal_ids`.
+- Supervision (module `monitoring`) : Log Analytics (quota de 0,5 Go par jour), Application Insights, Action Group par e-mail, test de disponibilité de `/health` toutes les 5 minutes, alertes sur la disponibilité, les requêtes en échec et la latence, budget mensuel et tableau de bord. À vérifier à l'apply : `plan` non lancé au moment de la PR, et la date de début du budget (`2026-11-01`) peut être refusée si l'apply a lieu après novembre.
+- La Policy de tags obligatoires est prévue dans une PR séparée.
 - `SECRET_KEY` de l'application injectée depuis le Key Vault ; chaîne de connexion Application Insights ; identité managée **user-assigned** (décision de Maroua) ; les rôles Storage sont attribués par le module de Hafsatou à partir de `module.security.app_identity_principal_id`.
 
 ## 8. Analyse des coûts
@@ -124,6 +129,7 @@ Le workflow `publish.yml` publie l'image dans l'Azure Container Registry après 
 - **Dépendances entre membres.** Le nom de l'ACR bloque à la fois la publication de l'image et la configuration de la VM ; la PR réseau doit être mergée avant celle du stockage. Un contrat d'interface écrit et mis à jour dès le début a limité les écarts de noms entre l'application et l'infrastructure, mais ces dépendances d'ordre restent à planifier.
 - **Contrat d'interface.** Les noms de variables d'environnement de l'application ne correspondaient pas à ceux prévus au départ (`STORAGE_ACCOUNT_NAME` devenu `AZURE_STORAGE_ACCOUNT_NAME`, ajout de `STORAGE_MODE` et `SECRET_KEY`) : le contrat a été aligné sur le code.
 - **Points de sécurité applicatifs restant à traiter** : pas de protection CSRF sur les formulaires et pas de cookie de session `Secure` ; le risque est limité (pas de mot de passe) mais à documenter.
+- **Function dans le VNet.** Choix de Flex Consumption avec un sous-réseau dédié `snet-func` (délégué à `Microsoft.App/environments`, service endpoint `Microsoft.Storage`) plutôt que d'ouvrir le pare-feu du stockage à une Function hors VNet. Sa disponibilité sur l'abonnement a été vérifiée avant par Godwin avec une Function de test. `snet-func` n'a pas de NSG.
 - **Application exposée en HTTP clair.** L'entrée publique est le port 80 du Load Balancer, redirigé vers le port 8000 de la VM, sans TLS ni redirection vers HTTPS. C'est cohérent avec le périmètre du projet, mais un déploiement réel demanderait un certificat et un point d'entrée HTTPS (ou un service frontal dédié).
 - **Règles de sortie par défaut.** Seules les règles entrantes sont restreintes par les NSG ; le trafic sortant reste ouvert (accès à l'ACR, à Internet).
 - **Quota de l'abonnement et VM Spot.** Le quota de calcul à 0 sur la famille de VM choisie n'était visible qu'à l'`apply`. Avec une VM Spot, Azure peut éteindre la VM s'il manque de capacité : l'application est alors indisponible jusqu'à son redémarrage, ce qui est acceptable pour ce projet mais pas pour une production. Une VM à la demande ou un VMSS avec plusieurs instances serait préférable avec un quota normal.
