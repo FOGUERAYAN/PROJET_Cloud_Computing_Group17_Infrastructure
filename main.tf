@@ -49,7 +49,24 @@ module "compute" {
 }
 
 # --- P3 (Hafsatou) : stockage ---
-# module "storage" { source = "./modules/storage" ... }
+module "storage" {
+  source = "./modules/storage"
+
+  resource_group_name = azurerm_resource_group.main.name
+  location            = azurerm_resource_group.main.location
+  tags                = local.tags
+
+  subnet_data_id     = module.network.subnet_data_id
+  allowed_subnet_ids = [module.network.subnet_app_id, module.network.subnet_data_id, module.network.subnet_func_id]
+
+  # IP des déployeurs (variable racine définie dans security.tf, via TF_VAR_deployer_ips).
+  allowed_ips = var.deployer_ips
+
+  # Rôles Storage Blob/Table Data Contributor et Blob Delegator pour l'identité de l'application.
+  principal_ids = [module.security.app_identity_principal_id]
+
+  name_prefix = "cap90prod" # stcap90prodfrc, ZRS
+}
 
 # --- P2 (Maroua) : sécurité et supervision ---
 # module "security"   { source = "./modules/security" ... }
