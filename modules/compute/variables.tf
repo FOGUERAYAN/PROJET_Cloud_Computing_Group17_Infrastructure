@@ -68,6 +68,24 @@ variable "key_vault_name" {
 }
 
 variable "storage_account_name" {
-  description = "Compte de stockage de l'app (AZURE_STORAGE_ACCOUNT_NAME du conteneur)"
+  description = "Compte de stockage de l'app (AZURE_STORAGE_ACCOUNT_NAME du conteneur et de la Function)"
   type        = string
+}
+
+# --- Function (Flex Consumption) ---
+variable "subnet_func_id" {
+  description = "Sous-réseau délégué de la Function (sortie du module network)"
+  type        = string
+}
+
+variable "app_insights_connection_string" {
+  description = "Chaîne de connexion Application Insights (module monitoring)"
+  type        = string
+  sensitive   = true
+}
+
+variable "function_deployer_principal_ids" {
+  description = "Principals autorisés à déployer le code de la Function (identité OIDC de la CI)"
+  type        = list(string)
+  default     = []
 }
