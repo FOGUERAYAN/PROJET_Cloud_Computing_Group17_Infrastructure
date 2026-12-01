@@ -33,7 +33,10 @@ output "vm_name" {
   value       = module.compute.vm_name
 }
 
-# À ajouter plus tard : nom de la Function.
+output "function_app_name" {
+  description = "Nom de la Function app (variable FUNCTION_APP_NAME de la CI)"
+  value       = module.compute.function_app_name
+}
 
 # --- Stockage (P3) : aucune clé exposée ---
 output "storage_account_name" {

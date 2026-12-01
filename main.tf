@@ -34,7 +34,7 @@ module "network" {
   subnet_func_prefix = var.subnet_func_prefix
 }
 
-# --- P1 : calcul (VM ; la Function viendra ensuite) ---
+# --- P1 : calcul (VM + Function) ---
 module "compute" {
   source = "./modules/compute"
 
@@ -53,6 +53,11 @@ module "compute" {
   app_image              = "${module.security.acr_login_server}/cap90:${var.app_image_tag}"
   key_vault_name         = module.security.key_vault_name
   storage_account_name   = module.storage.storage_account_name
+
+  # Function : sous-réseau délégué, journaux App Insights, déploiement par la CI (id-cap90-github)
+  subnet_func_id                  = module.network.subnet_func_id
+  app_insights_connection_string  = module.monitoring.app_insights_connection_string
+  function_deployer_principal_ids = var.acr_push_principal_ids
 }
 
 # --- P3 (Hafsatou) : stockage ---
@@ -71,6 +76,9 @@ module "storage" {
 
   # Rôles Storage Blob/Table Data Contributor et Blob Delegator pour l'identité de l'application.
   principal_ids = [module.security.app_identity_principal_id]
+
+  # Rôles Table et Blob Data Contributor (sans Blob Delegator) pour l'identité séparée de la Function.
+  function_principal_ids = [module.compute.function_principal_id]
 
   name_prefix = "cap90prod" # stcap90prodfrc, ZRS
 }
