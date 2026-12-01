@@ -48,7 +48,7 @@ Noms partagés entre l'application et l'infrastructure. **On ne les modifie pas 
 | Port de l'application | `8000` (fixé dans le Dockerfile, pas de variable `PORT`) | Hafsatou |
 | Sonde de santé | `GET /health` → HTTP 200 (sonde HTTP du Load Balancer, port 8000) | Hafsatou |
 | Entrée publique | IP publique Standard et Load Balancer Standard : **port 80 public → port 8000 de la VM**, en HTTP. Nom DNS `cap90-prod-frc.francecentral.cloudapp.azure.com`, sortie racine `app_url` | Godwin |
-| Sortie Internet de la VM | passerelle NAT sur `snet-app` ; la VM n'a pas d'IP publique ; `disable_outbound_snat = true` sur la règle du LB | Godwin |
+| Sortie Internet de la VM | passerelle NAT sur `snet-app` (et sur `snet-func` pour la Function : Application Insights, runtime) ; la VM n'a pas d'IP publique ; `disable_outbound_snat = true` sur la règle du LB | Godwin |
 | Image Docker | `acrcap90prodfrc.azurecr.io/cap90:<sha du commit>` (un tag par commit, pas de `latest`). Utilisateur non root, port 8000. | Hafsatou / Maroua |
 | VNet | `10.0.0.0/16` | Godwin |
 | Sous-réseau app | `snet-app` `10.0.1.0/24` | Godwin |
@@ -86,7 +86,7 @@ Noms partagés entre l'application et l'infrastructure. **On ne les modifie pas 
 | `module.security.app_identity_id`, `module.security.app_identity_client_id`, `module.security.app_identity_principal_id` | Maroua |
 | `module.security.acr_name`, `module.security.acr_login_server`, `module.security.key_vault_uri`, `module.security.key_vault_name`, `module.monitoring.app_insights_connection_string` (sensible) | Maroua |
 | `module.network.subnet_func_id` (à ajouter dans `allowed_subnet_ids` du module `storage`) | Godwin |
-| `module.compute.vm_name`, `module.compute.vm_private_ip` ; sortie racine `vm_name` (la VM utilise l'identité de l'application : `vm_principal_id` n'existe plus, voir `module.security.app_identity_principal_id`) | Godwin |
+| `module.compute.vm_name`, `module.compute.vm_private_ip` ; sortie racine `vm_name` ; `module.compute.function_app_name` et sortie racine `function_app_name` (`func-cap90-prod-frc`, variable GitHub `FUNCTION_APP_NAME` de la CI), `module.compute.function_principal_id` ; la VM utilise l'identité de l'application : `vm_principal_id` n'existe plus, voir `module.security.app_identity_principal_id` | Godwin |
 | `storage_account_name`, `storage_account_id`, `primary_blob_endpoint`, `container_names`, `table_names` | Hafsatou |
 
 Variable racine `deployer_ips` (`list(string)`) : IP du déployeur autorisées sur le compte de stockage. Elle est **déjà déclarée à la racine** (`security.tf`, PR #22) : la PR du module `storage` la réutilise sans la redéclarer. Saisie **sans `/32`** (Azure refuse ce suffixe) et renseignée **hors Git** (`TF_VAR_deployer_ips='["x.x.x.x"]'`).
@@ -101,6 +101,14 @@ Le câblage du module `storage` dans le `main.tf` racine est fait par Hafsatou, 
 - Démarrage (`cloud-init`, PR #28) : installe Docker et Azure CLI, puis `/opt/cap90/start.sh` : `az login --identity`, `az acr login`, lecture du secret `secret-key` dans le Key Vault (12 essais toutes les 15 s, le temps que les rôles se propagent), puis `docker run` de l'image `<acr_login_server>/cap90:<app_image_tag>` avec `STORAGE_MODE=azure`, `AZURE_STORAGE_ACCOUNT_NAME`, `AZURE_CLIENT_ID` et `SECRET_KEY` (en mémoire, jamais écrit sur le disque ni dans les journaux).
 - Version de l'application : variable racine `app_image_tag` (sha du commit publié par la CI, pas de `latest`), renseignée dans `envs/prod.tfvars`. Pour déployer une nouvelle version, changer ce tag : la VM est recréée avec la nouvelle image (environ 5 minutes de coupure).
 - La VM a besoin de la sortie NAT (installation de Docker, puis pull de l'image) : LB, NAT et VM sont appliqués ensemble.
+
+### Function (module `compute`, `function.tf`, PR #34)
+
+- `func-cap90-prod-frc` : plan Flex Consumption (`asp-cap90-prod-frc-func`, FC1), Python 3.12, 2048 Mo, 40 instances maximum, HTTPS seulement, intégrée au VNet par `snet-func`. Minuteur quotidien à 03:00 UTC (code du dossier `function/` de l'application, déployé par la CI : workflow `deploy-function.yml`).
+- Identité **séparée** `id-cap90-prod-frc-func` (user-assigned). Son stockage d'exécution `stcap90prodfrcfn` (conteneur `app-package`, paquet déployé et verrous du minuteur) est accédé sans clé : `AzureWebJobsStorage__credential = managedidentity`, rôle `Storage Blob Data Owner`.
+- Variables de la Function : `STORAGE_MODE=azure`, `AZURE_STORAGE_ACCOUNT_NAME`, `AZURE_CLIENT_ID` (client_id de l'identité de la Function), `AzureWebJobsStorage__accountName`, `__credential` et `__clientId` ; chaîne Application Insights par `site_config`.
+- Rôles sur le stockage de l'application : `function_principal_ids` du module `storage` (`Blob Data Contributor` et `Table Data Contributor`, sans `Blob Delegator`). Rôle `Website Contributor` pour `id-cap90-github` sur la Function (`function_deployer_principal_ids`, alimentée par `acr_push_principal_ids`) pour le déploiement OIDC.
+- Réseau : blob par le private endpoint (règle `Allow-HTTPS-From-Func` sur `nsg-data`), tables par le service endpoint de `snet-func`, sortie Internet par la NAT.
 
 ### Gouvernance : tags
 
