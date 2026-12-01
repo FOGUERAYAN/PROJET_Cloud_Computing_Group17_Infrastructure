@@ -45,7 +45,14 @@ module "compute" {
 
   subnet_app_id      = module.network.subnet_app_id
   lb_backend_pool_id = module.network.lb_backend_pool_id
-  # Identité managée de Maroua (module.security) à brancher quand elle sera prête
+
+  # Application : identité et ACR (module security), stockage (module storage)
+  app_identity_id        = module.security.app_identity_id
+  app_identity_client_id = module.security.app_identity_client_id
+  acr_name               = module.security.acr_name
+  app_image              = "${module.security.acr_login_server}/cap90:${var.app_image_tag}"
+  key_vault_name         = module.security.key_vault_name
+  storage_account_name   = module.storage.storage_account_name
 }
 
 # --- P3 (Hafsatou) : stockage ---
