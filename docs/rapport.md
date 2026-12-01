@@ -94,7 +94,7 @@ Le propriétaire des dépôts garde la possibilité de contourner ces règles po
 
 Le workflow `publish.yml` publie l'image dans l'Azure Container Registry après une CI verte sur `main` (ou à la demande). L'authentification GitHub → Azure se fait par **OIDC** (`azure/login`), sans mot de passe : un identifiant fédéré limite l'accès au dépôt applicatif et à la branche `main`. Le workflow s'ignore tant que le nom de l'ACR n'est pas défini. Le premier essai a échoué (`AADSTS700213`) parce que GitHub envoie un sujet OIDC *immuable* (avec les identifiants numériques du propriétaire et du dépôt) : un second identifiant fédéré a été ajouté avec ce sujet, plus sûr que le nom seul. L'identité est dans l'abonnement de Rayan, l'ACR dans celui de Godwin (même tenant) : `AZURE_SUBSCRIPTION_ID` pointe sur celui de Godwin et le rôle `AcrPush` est attribué par Terraform. L'image `cap90:<sha>` a ensuite été publiée avec succès. Le détail des actions manuelles est dans [`oidc-github-azure.md`](oidc-github-azure.md).
 
-*Captures d'écran à insérer : pipelines verts, règle de protection, PR en attente de review, réglages de merge, identifiant fédéré, page de test de la VM derrière le Load Balancer.*
+*Captures d'écran à insérer (liste, noms de fichiers et responsables dans [`captures.md`](captures.md)) : figures 1 à 8 (pipelines verts, protection de `main`, PR bloquée, réglages de merge, publication, identifiant fédéré, CODEOWNERS).*
 
 ## 7. Sécurité, gouvernance et supervision
 
