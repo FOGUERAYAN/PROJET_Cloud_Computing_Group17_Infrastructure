@@ -86,7 +86,7 @@ Noms partagés entre l'application et l'infrastructure. **On ne les modifie pas 
 | `module.security.app_identity_id`, `module.security.app_identity_client_id`, `module.security.app_identity_principal_id` | Maroua |
 | `module.security.acr_name`, `module.security.acr_login_server`, `module.security.key_vault_uri`, `module.security.key_vault_name`, `module.monitoring.app_insights_connection_string` (sensible) | Maroua |
 | `module.network.subnet_func_id` (à ajouter dans `allowed_subnet_ids` du module `storage`) | Godwin |
-| `module.compute.vm_name`, `module.compute.vm_private_ip`, `module.compute.principal_id` ; sorties racine `vm_name` et `vm_principal_id` | Godwin |
+| `module.compute.vm_name`, `module.compute.vm_private_ip` ; sortie racine `vm_name` (la VM utilise l'identité de l'application : `vm_principal_id` n'existe plus, voir `module.security.app_identity_principal_id`) | Godwin |
 | `storage_account_name`, `storage_account_id`, `primary_blob_endpoint`, `container_names`, `table_names` | Hafsatou |
 
 Variable racine `deployer_ips` (`list(string)`) : IP du déployeur autorisées sur le compte de stockage. Elle est **déjà déclarée à la racine** (`security.tf`, PR #22) : la PR du module `storage` la réutilise sans la redéclarer. Saisie **sans `/32`** (Azure refuse ce suffixe) et renseignée **hors Git** (`TF_VAR_deployer_ips='["x.x.x.x"]'`).
@@ -97,9 +97,18 @@ Le câblage du module `storage` dans le `main.tf` racine est fait par Hafsatou, 
 
 - VM Ubuntu 24.04 Gen2 `vm-cap90-prod-frc` (`Standard_F1als_v7`, la série B est bloquée sur Azure for Students), carte réseau dans `snet-app` **sans IP publique**, membre du pool `bepool-app`. Aucun port 22 ouvert : la clé SSH est générée par Terraform (`tls_private_key`, présente uniquement dans le state) et l'accès d'urgence se fait par la console série.
 - **VM Spot** (`priority = "Spot"`, `eviction_policy = "Deallocate"`, `max_bid_price = -1`) : Azure for Students a un quota de 0 vCPU sur la famille `Falsv7` (demande d'augmentation refusée), mais 3 vCPU de quota *low-priority* utilisables en Spot. En cas d'éviction la VM est éteinte, pas supprimée : l'application est indisponible jusqu'à `az vm start`. Vérifier que la VM tourne avant la démo.
-- Identité : `SystemAssigned` pour l'instant. Elle doit passer en `UserAssigned` avec `identity_ids = [module.security.app_identity_id]` quand le module `security` sera mergé, et `vm_principal_id` doit alors venir de `module.security.app_identity_principal_id`.
-- Phase de test : le `cloud-init` lance nginx sur le port 8000 avec une page `/health`, pour valider Internet → LB → NSG → VM avant l'image Cap90 de l'ACR.
+- Identité : la VM porte l'identité **user-assigned** de l'application (`identity_ids = [module.security.app_identity_id]`), qui a `AcrPull`, `Key Vault Secrets User` et les rôles Storage.
+- Démarrage (`cloud-init`, PR #28) : installe Docker et Azure CLI, puis `/opt/cap90/start.sh` : `az login --identity`, `az acr login`, lecture du secret `secret-key` dans le Key Vault (12 essais toutes les 15 s, le temps que les rôles se propagent), puis `docker run` de l'image `<acr_login_server>/cap90:<app_image_tag>` avec `STORAGE_MODE=azure`, `AZURE_STORAGE_ACCOUNT_NAME`, `AZURE_CLIENT_ID` et `SECRET_KEY` (en mémoire, jamais écrit sur le disque ni dans les journaux).
+- Version de l'application : variable racine `app_image_tag` (sha du commit publié par la CI, pas de `latest`), renseignée dans `envs/prod.tfvars`. Pour déployer une nouvelle version, changer ce tag : la VM est recréée avec la nouvelle image (environ 5 minutes de coupure).
 - La VM a besoin de la sortie NAT (installation de Docker, puis pull de l'image) : LB, NAT et VM sont appliqués ensemble.
+
+### Gouvernance : tags
+
+Policy intégrée « Inherit a tag from the resource group if missing » pour `owner`, `project` et `environment`, avec l'effet `modify` (PR #30 de Maroua, mergée après l'apply de la VM et de la Function) : un `deny` aurait bloqué le disque système de la VM, créé sans tags par Azure. Les identités des assignations ont `Contributor` limité au groupe de ressources (rôle listé par la définition) et une *remediation task* rattrape les ressources existantes.
+
+### Rôles du stockage
+
+Le module `storage` a deux variables : `principal_ids` (application : `Blob Data Contributor`, `Table Data Contributor`, `Blob Delegator`) et `function_principal_ids` (Function : `Blob Data Contributor` et `Table Data Contributor` seulement). Une identité ne doit pas figurer dans les deux listes (erreur 409 à l'apply).
 
 ### Notes
 
