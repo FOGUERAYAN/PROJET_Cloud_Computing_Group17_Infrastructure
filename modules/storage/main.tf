@@ -25,6 +25,20 @@ locals {
       role         = pair[1]
     }
   }
+
+  # Identités de la Function : pas de Storage Blob Delegator (réservé à l'application).
+  function_data_roles = [
+    "Storage Blob Data Contributor",
+    "Storage Table Data Contributor",
+  ]
+
+  function_role_assignments = {
+    for pair in setproduct(range(length(var.function_principal_ids)), local.function_data_roles) :
+    "${pair[0]}-${pair[1]}" => {
+      principal_id = var.function_principal_ids[pair[0]]
+      role         = pair[1]
+    }
+  }
 }
 
 resource "azurerm_storage_account" "main" {
@@ -164,6 +178,16 @@ resource "azurerm_private_endpoint" "blob" {
 
 resource "azurerm_role_assignment" "data" {
   for_each = local.role_assignments
+
+  scope                = azurerm_storage_account.main.id
+  role_definition_name = each.value.role
+  principal_id         = each.value.principal_id
+}
+
+# --- RBAC data-plane de la Function (vide si function_principal_ids = []) ---
+
+resource "azurerm_role_assignment" "function_data" {
+  for_each = local.function_role_assignments
 
   scope                = azurerm_storage_account.main.id
   role_definition_name = each.value.role

@@ -36,6 +36,12 @@ variable "principal_ids" {
   default     = []
 }
 
+variable "function_principal_ids" {
+  description = "Object IDs Entra ID des identités de la Function : Storage Blob Data Contributor et Storage Table Data Contributor uniquement (pas de Blob Delegator)"
+  type        = list(string)
+  default     = []
+}
+
 variable "name_prefix" {
   description = "Préfixe du nom du compte : st<name_prefix>frc"
   type        = string
