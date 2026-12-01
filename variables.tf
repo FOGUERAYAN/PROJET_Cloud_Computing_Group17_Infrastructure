@@ -51,3 +51,9 @@ variable "subnet_func_prefix" {
   type        = string
   default     = "10.0.3.0/24"
 }
+
+# --- Application (P1) ---
+variable "app_image_tag" {
+  description = "Tag de l'image cap90 dans l'ACR (SHA du commit publié par la CI, pas de latest)"
+  type        = string
+}

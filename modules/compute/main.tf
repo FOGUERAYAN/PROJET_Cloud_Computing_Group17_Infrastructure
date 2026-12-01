@@ -1,4 +1,5 @@
 # Module compute : VM Linux sans IP publique, derrière le Load Balancer.
+# Elle lance l'image Cap90 depuis l'ACR avec l'identité de l'app (cloud-init).
 
 # Clé SSH générée par Terraform (aucun port 22 ouvert : accès d'urgence par la console série Azure)
 resource "tls_private_key" "vm" {
@@ -34,8 +35,17 @@ resource "azurerm_linux_virtual_machine" "app" {
   admin_username        = var.admin_username
   network_interface_ids = [azurerm_network_interface.vm.id]
   disk_controller_type  = "NVMe"
-  custom_data           = base64encode(templatefile("${path.module}/cloud-init.yaml", { app_port = var.app_port }))
   tags                  = var.tags
+
+  # Script de démarrage : Docker + Azure CLI, lecture du secret, connexion ACR, lancement de cap90
+  custom_data = base64encode(templatefile("${path.module}/cloud-init.yaml", {
+    app_port             = var.app_port
+    client_id            = var.app_identity_client_id
+    acr_name             = var.acr_name
+    app_image            = var.app_image
+    key_vault_name       = var.key_vault_name
+    storage_account_name = var.storage_account_name
+  }))
 
   # VM Spot : Azure for Students a un quota de 0 vCPU sur la famille Falsv7
   # (demande d'augmentation refusée), mais 3 vCPU de quota "low-priority" utilisables en Spot.
@@ -63,8 +73,10 @@ resource "azurerm_linux_virtual_machine" "app" {
     version   = "latest"
   }
 
+  # Identité user-assigned de l'app (module security de Maroua) : AcrPull, Key Vault Secrets User, rôles Storage
   identity {
-    type = "SystemAssigned"
+    type         = "UserAssigned"
+    identity_ids = [var.app_identity_id]
   }
 
   # Diagnostics de démarrage (stockage géré par Azure) : permet la console série

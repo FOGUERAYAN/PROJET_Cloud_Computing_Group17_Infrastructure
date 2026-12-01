@@ -40,3 +40,34 @@ variable "app_port" {
   type        = number
   default     = 8000
 }
+
+# --- Branchement de l'application (modules security et storage) ---
+variable "app_identity_id" {
+  description = "ID de l'identité user-assigned de l'app (module security), attachée à la VM"
+  type        = string
+}
+
+variable "app_identity_client_id" {
+  description = "client_id de l'identité de l'app (AZURE_CLIENT_ID du conteneur)"
+  type        = string
+}
+
+variable "acr_name" {
+  description = "Nom de l'ACR, sans .azurecr.io"
+  type        = string
+}
+
+variable "app_image" {
+  description = "Image complète à lancer, ex. acrcap90prodfrc.azurecr.io/cap90:<sha>"
+  type        = string
+}
+
+variable "key_vault_name" {
+  description = "Key Vault qui contient le secret secret-key (SECRET_KEY de l'app)"
+  type        = string
+}
+
+variable "storage_account_name" {
+  description = "Compte de stockage de l'app (AZURE_STORAGE_ACCOUNT_NAME du conteneur)"
+  type        = string
+}
