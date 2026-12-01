@@ -40,3 +40,6 @@ resource "azurerm_resource_group_policy_remediation" "inherit_tags" {
 
   depends_on = [azurerm_role_assignment.policy_tags]
 }
+
+
+
