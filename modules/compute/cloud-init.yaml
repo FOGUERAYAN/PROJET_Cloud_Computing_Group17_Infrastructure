@@ -26,8 +26,17 @@ write_files:
         sleep 15
       done
 
-      # Lecture du secret dans le Key Vault (rôle Key Vault Secrets User), gardé uniquement en mémoire
-      SECRET_KEY="$(az keyvault secret show --vault-name "${key_vault_name}" --name secret-key --query value -o tsv)"
+      # Lecture du secret dans le Key Vault (rôle Key Vault Secrets User), gardé uniquement en mémoire.
+      # Réessais : les rôles RBAC peuvent mettre quelques minutes à se propager.
+      SECRET_KEY=""
+      for essai in 1 2 3 4 5 6 7 8 9 10 11 12; do
+        SECRET_KEY="$(az keyvault secret show --vault-name "${key_vault_name}" --name secret-key --query value -o tsv 2>/dev/null)" && break
+        sleep 15
+      done
+      if [ -z "$SECRET_KEY" ]; then
+        echo "Impossible de lire secret-key dans le Key Vault apres plusieurs essais" >&2
+        exit 1
+      fi
       export SECRET_KEY
 
       docker rm -f cap90 >/dev/null 2>&1 || true
