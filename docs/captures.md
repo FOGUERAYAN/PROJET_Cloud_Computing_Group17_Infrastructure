@@ -26,13 +26,13 @@ Statut : ☐ à faire, ☑ fait.
 
 | Fig. | Fichier | À montrer | Légende | Statut |
 |---|---|---|---|---|
-| 9 | `09-app-azure.png` | Navigateur sur l'URL Azure, page « Bienvenue à Lille », URL visible | Cap90 en ligne derrière le Load Balancer | ☐ |
-| 10 | `10-health.png` | `/health` dans le navigateur : `{"status":"ok"}` | Sonde de santé | ☐ |
-| 11 | `11-groupe-ressources.png` | Portail, `rg-cap90-prod-frc`, liste des ressources | Ressources déployées par Terraform | ☐ |
-| 12 | `12-load-balancer.png` | Load Balancer : règle `rule-http-80`, sonde `probe-health`, backend sain | Load Balancer : règle 80 vers 8000 et sonde | ☐ |
-| 13 | `13-nsg.png` | `nsg-app` et `nsg-data` : règles entrantes | Règles NSG | ☐ |
-| 14 | `14-vm.png` | `vm-cap90-prod-frc` : Running, priorité Spot, pas d'IP publique | VM Spot sans IP publique | ☐ |
-| 15 | `15-function.png` | `func-cap90-prod-frc` (Flex Consumption), après son déploiement par la CI | Function des tâches nocturnes | ☐ |
+| 9 | `09-app-azure.png` | Navigateur sur l'URL Azure, page « Bienvenue à Lille », URL visible | Cap90 en ligne derrière le Load Balancer | ☑ |
+| 10 | `10-health.png` | `/health` dans le navigateur : `{"status":"ok"}` | Sonde de santé | ☑ |
+| 11 | `11-groupe-ressources.png`, `11b-…`, `11c-…`, `11d-groupe-ressources.png` | Portail, `rg-cap90-prod-frc`, liste des ressources (4 parties) | Ressources déployées par Terraform | ☑ |
+| 12 | `12-load-balancer.png`, `12b-load-balancer-sante.png` | Load Balancer : règle `rule-http-80` (TCP 80 vers 8000), pool `bepool-app`, sonde `probe-health` ; état d'intégrité « 100 % des instances sont saines » | Load Balancer : règle 80 vers 8000 et sonde | ☑ |
+| 13 | `13-nsg.png`, `13b-nsg-data.png` | `nsg-app` (8000 depuis Internet) et `nsg-data` (443 depuis snet-app et snet-func, puis `Deny-VNet-Inbound`) : règles entrantes | Règles NSG | ☑ |
+| 14 | `14-vm.png`, `14b-vm-spot.png` | `vm-cap90-prod-frc` : en cours d'exécution, pas d'IP publique ; Spot activé, éviction Deallocate | VM Spot sans IP publique | ☑ |
+| 15 | `15-function.png`, `15b-function-taches.png` | `func-cap90-prod-frc` : en exécution, plan Consommation flexible ; `taches_nocturnes` (minuteur, activée) | Function des tâches nocturnes | ☑ |
 
 ## Sections 3 et 7 : stockage et sécurité (Hafsatou, Maroua)
 
