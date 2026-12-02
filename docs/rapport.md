@@ -163,6 +163,25 @@ Le workflow `publish.yml` publie l'image dans l'Azure Container Registry après 
 
 ### B. Usage d'assistants d'intelligence artificielle
 
-Des assistants d'IA ont été utilisés pendant le projet (aide à la rédaction du code, de la configuration CI/CD et des scripts). Tout le code et toute la documentation ont été relus par un membre de l'équipe avant intégration. Deux commits de l'application portent un trailer `Co-Authored-By` correspondant à cet usage ; l'historique partagé n'a pas été réécrit.
+**Outils.** Claude Code (Anthropic), utilisé en ligne de commande dans les dépôts de l'équipe. Aucun secret, clé ni identifiant d'abonnement n'a été saisi dans les échanges ; les valeurs sensibles passent par des variables d'environnement ou des secrets GitHub.
 
-*(À compléter avec le détail par membre.)*
+**Usage par membre.**
+
+| Membre | Outil | Usage | Validation |
+|---|---|---|---|
+| Rayan | Claude Code | Analyse des deux dépôts, diagnostic des conflits de la PR #1, protection de `main`, CODEOWNERS, squash seul, workflows CI (ruff, pytest, build Docker, gitleaks, terraform, actionlint), publication de l'image et déploiement de la Function par OIDC, relecture technique des PR des autres membres, contrat d'interface, rapport, captures | Relu par Rayan ; actions Azure et GitHub (secrets, variables, identifiant fédéré, protections, merges) exécutées après accord explicite |
+| Godwin | Claude Code (mention dans la PR #39) | *(à compléter : réseau, VM, Function, diagnostic des erreurs d'apply)* | *(à compléter)* |
+| Hafsatou | *(à compléter)* | *(application, stockage, Function)* | *(à compléter)* |
+| Maroua | *(à compléter)* | *(sécurité, supervision, policy)* | *(à compléter)* |
+
+**Garde-fous.** Les PR passent par une review humaine (1 approbation, code owner obligatoire, CI verte requise, squash seul). Les remarques de relecture sont écrites dans les reviews, avec la distinction bloquant / non bloquant. Les changements d'infrastructure passent par un `terraform plan` collé dans la PR avant l'`apply`, fait à la main par un membre de l'équipe.
+
+**Limites constatées.**
+
+- L'assistant a commis des erreurs corrigées en revue : noms de sorties erronés dans le contrat (`snet_*_id` au lieu de `subnet_*_id`), fusion qui avait pris la mauvaise version d'un fichier, remarque de relecture mal attribuée dans une PR, commentaire de PR contenant des caractères d'échappement.
+- Il ne voit pas les abonnements des autres membres : l'état réel d'Azure (ACR, Function, quotas) n'a été confirmé que par les membres qui y ont accès.
+- Certaines affirmations techniques (sujet OIDC, quota des VM, comportement du provider Flex Consumption) n'ont été confirmées qu'après essai réel : des erreurs d'apply et de connexion ont servi de contrôle.
+
+**Traces dans l'historique.** Huit commits (4 de l'application, 4 de l'infrastructure) portent un trailer `Co-Authored-By: Claude`, créés avant que l'équipe décide de ne plus en mettre. L'historique partagé n'a pas été réécrit. Le message de squash de la PR #39 contient aussi une mention « Generated with Claude Code ».
+
+**Propriété intellectuelle et responsabilité.** Le code et la documentation sont validés et assumés par l'équipe. Les textes générés ont été relus et corrigés avant intégration.
