@@ -57,10 +57,12 @@ resource "azurerm_function_app_flex_consumption" "func" {
   storage_authentication_type       = "UserAssignedIdentity"
   storage_user_assigned_identity_id = azurerm_user_assigned_identity.func.id
 
-  runtime_name           = "python"
-  runtime_version        = "3.12"
-  instance_memory_in_mb  = 2048
-  maximum_instance_count = 40
+  runtime_name          = "python"
+  runtime_version       = "3.12"
+  instance_memory_in_mb = 2048
+
+  # Un minuteur nocturne n'a pas besoin de monter haut (remarque de Rayan sur la #34)
+  maximum_instance_count = 10
 
   # Intégration VNet : la Function sort par snet-func (stockage via service endpoint et private endpoint)
   virtual_network_subnet_id = var.subnet_func_id
@@ -82,6 +84,13 @@ resource "azurerm_function_app_flex_consumption" "func" {
 
   site_config {
     application_insights_connection_string = var.app_insights_connection_string
+  }
+
+  # Le provider ajoute à la création un AzureWebJobsStorage à clé vide (AccountKey=;) qui passe
+  # avant les paramètres d'identité et empêche le host de démarrer. Le workflow de déploiement
+  # le supprime ; Terraform ne doit jamais le remettre.
+  lifecycle {
+    ignore_changes = [app_settings["AzureWebJobsStorage"]]
   }
 
   depends_on = [azurerm_role_assignment.func_runtime_storage]
