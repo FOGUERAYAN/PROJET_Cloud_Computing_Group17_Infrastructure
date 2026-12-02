@@ -30,28 +30,112 @@ Projet Cloud Computing, JUNIA ISEN, équipe 17. Rendu : 7 décembre 2026.
 
 ## 4. Conception du calcul
 
-*(Godwin. Éléments déjà en place, à rédiger)*
+*(Godwin)*
 
-- VM Ubuntu 24.04 Gen2 `Standard_F1als_v7` (la série B est bloquée sur Azure for Students), disque NVMe, sans IP publique, dans `snet-app` et membre du pool du Load Balancer.
-- Pas de port 22 : clé SSH générée par Terraform (`tls_private_key`), accès d'urgence par la console série (boot diagnostics). La clé privée n'est que dans le state (backend distant protégé), jamais dans Git.
-- Identité managée **user-assigned** de l'application (module `security` de Maroua) : elle porte `AcrPull`, `Key Vault Secrets User` et les rôles Storage, sans mot de passe.
-- Démarrage de la VM : `cloud-init` installe Docker et Azure CLI, puis un script se connecte avec l'identité, se connecte à l'ACR, lit `secret-key` dans le Key Vault (avec réessais, car la propagation des rôles RBAC peut prendre quelques minutes) et lance `cap90:<sha>` en passant `SECRET_KEY` par variable d'environnement, jamais écrite sur disque. Au départ, un nginx de test avec `/health` a servi à valider toute la chaîne avant l'image Cap90.
-- Version déployée : variable `app_image_tag` (sha publié par la CI) ; la changer recrée la VM. Limites : Azure CLI est installé au démarrage sans version figée, et le secret est lisible par root sur la VM (`docker inspect`).
-- **Function (minuteur nocturne).** `func-cap90-prod-frc`, plan Flex Consumption, Python 3.12, intégrée au VNet par `snet-func` (blob par le private endpoint, tables par le service endpoint, sortie par la NAT). Identité managée séparée `id-cap90-prod-frc-func`, stockage d'exécution accédé sans clé (`managedidentity`, `Storage Blob Data Owner`). Son code est déployé par la CI (`deploy-function.yml`, OIDC, rôle `Website Contributor` pour `id-cap90-github`). Limites : le stockage d'exécution n'a pas de règles réseau et garde l'accès par clé activé côté compte (le provider en a besoin), et `maximum_instance_count = 40` est large pour un minuteur quotidien.
-- **Quota et VM Spot.** L'`apply` a créé le LB, la NAT et le service endpoint, mais pas la VM : l'abonnement Azure for Students a un quota de 0 vCPU sur la famille `Falsv7` (francecentral), la demande d'augmentation a été refusée automatiquement et les autres tailles sont soit sans quota, soit bloquées (`NotAvailableForSubscription`). Le plan ne détectait pas ce quota. Solution retenue (PR #18) : une VM **Spot** de même taille, qui consomme le quota *low-priority* (3 vCPU). Paramètres : `eviction_policy = "Deallocate"` (éviction = VM éteinte, pas supprimée, redémarrage par `az vm start`) et `max_bid_price = -1` (jamais plus que le prix normal).
-- **Validation de la chaîne réseau (27/11/2026).** Après l'`apply` de la VM Spot, `http://cap90-prod-frc.francecentral.cloudapp.azure.com` répond 200 sur `/` (page nginx de test) et sur `/health` (sonde du Load Balancer). Cela valide de bout en bout Internet → IP publique → Load Balancer (80 → 8000) → NSG → VM sans IP publique, ainsi que la sortie par la passerelle NAT (installation de Docker et téléchargement de l'image nginx au démarrage). Le port 8000 n'est pas joignable directement sur le nom DNS : seul le port 80 du Load Balancer est exposé. L'image Cap90 de l'ACR remplacera nginx une fois l'identité et l'ACR de Maroua mergés.
+### 4.1 Composants de calcul
+
+| Composant | Service / SKU | Modèle | Fonction |
+|---|---|---|---|
+| Application web | VM Linux Standard F1als v7 en Spot (Ubuntu 24.04) | IaaS | Fait tourner le conteneur Cap90 (Flask + Gunicorn, port 8000), derrière le Load Balancer |
+| Traitement asynchrone | Azure Function, plan Flex Consumption (FC1), Python 3.12 | Serverless | Minuteur nocturne : purge des annonces expirées et rappels aux utilisateurs |
+
+### 4.2 Justification du modèle de calcul
+
+Pour l'application web, on voulait garder la main sur la façon dont elle démarre : récupérer l'image dans notre ACR, lire le secret dans le Key Vault, et tout ça avec l'identité managée, sans aucun mot de passe. Une VM nous donne ce contrôle complet. Elle se place aussi naturellement dans notre VNet, derrière le Load Balancer et le NSG du subnet app, ce qui correspond exactement aux exigences réseau du sujet. Enfin, pour une application qui doit répondre en permanence, une seule petite VM reste l'option la moins chère.
+
+Le choix de la taille, par contre, nous a été en partie imposé par Azure for Students. La série B, qu'on aurait prise en temps normal, est bloquée sur l'abonnement, et notre premier apply a échoué parce que le quota de la famille Falsv7 était à 0 vCPU. La demande d'augmentation a été refusée automatiquement. On est donc passés sur une VM Spot de même taille (`Standard_F1als_v7`), qui utilise le quota « low-priority » de 3 vCPU. Le prix maximum est fixé à -1, donc on ne paie jamais plus que le prix normal, et en cas d'éviction la VM est simplement éteinte (`eviction_policy = Deallocate`) : on la relance avec `az vm start`. C'est arrivé deux fois pendant le projet, le 28/11 et le 02/12.
+
+Pour les tâches de nuit, garder une VM allumée 24 h/24 pour un traitement de quelques secondes n'avait pas de sens. Une Function en Flex Consumption ne coûte rien entre deux exécutions, et c'est le seul plan « Consumption » qui sait s'intégrer à un VNet : on en avait besoin, puisque notre compte de stockage est fermé à Internet.
+
+### 4.3 Déploiement de l'application
+
+L'image est construite par la CI du dépôt application. À chaque merge sur main, le workflow `publish.yml` construit l'image Docker et la pousse dans notre ACR (`acrcap90prodfrc`), taguée avec le SHA du commit : on n'utilise jamais le tag `latest`, ce qui permet de savoir exactement quelle version tourne. La CI se connecte à Azure par OIDC, sans aucun secret stocké dans GitHub.
+
+Côté VM, tout se passe au premier démarrage grâce à cloud-init, que Terraform remplit avec les noms produits par les autres modules (ACR, Key Vault, stockage, identité). Le script installe Docker et Azure CLI, se connecte avec l'identité managée user-assigned de l'application (`az login --identity`), fait un `az acr login` grâce au rôle `AcrPull`, lit le secret `secret-key` dans le Key Vault grâce au rôle `Key Vault Secrets User`, puis lance le conteneur avec `docker run` en lui passant les variables d'environnement dont l'application a besoin (`STORAGE_MODE`, `AZURE_STORAGE_ACCOUNT_NAME`, `AZURE_CLIENT_ID` et `SECRET_KEY`). Le secret reste en mémoire : il n'est jamais écrit sur le disque de la VM.
+
+On a dû ajouter des réessais sur chaque étape. Juste après un apply, les rôles RBAC mettent parfois plusieurs minutes à se propager, et la lecture du secret échouait au premier essai. Le script réessaie donc toutes les 15 secondes, et s'arrête en erreur plutôt que de lancer l'application avec une clé vide. Le conteneur est lancé avec la politique de redémarrage « always » de Docker : quand la VM redémarre après une éviction Spot, l'application repart toute seule.
+
+Pour déployer une nouvelle version, on change le tag de l'image (`app_image_tag`) dans `envs/prod.tfvars` et on fait un `terraform apply`, qui recrée la VM avec la nouvelle image. Chaque déploiement est donc tracé dans Git. La Function, elle, est déployée par un workflow séparé (`deploy-function.yml`), lui aussi en OIDC.
+
+### 4.4 Stratégie de mise à l'échelle (scaling)
+
+| Composant | Type de scaling | Déclencheur / règle | Min / Max |
+|---|---|---|---|
+| Application web | Aucun en place : une seule VM (VMSS prévu, voir ci-dessous) | Manuel aujourd'hui ; avec un VMSS : CPU > 70 % pendant 5 min (ajout), < 30 % (retrait) | 1 / 1 (cible VMSS : 1 / 3) |
+| Function | Automatique (Flex Consumption) | Minuteur : une exécution par nuit (pas de file d'attente) | 0 / 10 |
+
+Pour être honnêtes, le scaling automatique de l'application n'est pas en place : on n'a qu'une VM, et le quota Spot de 3 vCPU ne laisse de toute façon pas beaucoup de marge sur Azure for Students. Si on devait le faire, on remplacerait la VM par un VMSS (Virtual Machine Scale Set) de la même taille, branché sur le même backend pool du Load Balancer et démarré avec le même cloud-init. On lui ajouterait une règle d'autoscale : une instance de plus quand le CPU moyen dépasse 70 % pendant 5 minutes, une de moins quand il redescend sous 30 %, avec un minimum de 1 et un maximum de 3 instances.
+
+Le reste de l'architecture est déjà prêt pour ça. La sonde `/health` du Load Balancer n'envoie du trafic qu'aux instances saines, donc une nouvelle instance ne reçoit des requêtes qu'une fois l'application démarrée. Et l'application est sans état : les données sont dans le compte de stockage et la session est signée avec la même `SECRET_KEY` lue dans le Key Vault, donc plusieurs instances peuvent tourner en parallèle sans problème.
+
+Pour la Function, le scaling est géré par Azure : elle descend à zéro instance entre deux exécutions. On a limité le nombre maximum d'instances à 10 (`maximum_instance_count`), parce qu'un minuteur qui tourne une fois par nuit n'a aucune raison de monter plus haut.
+
+### 4.5 Comparaison avec les alternatives
+
+| Critère | VM / VMSS | App Service | Container Apps | AKS | Functions |
+|---|---|---|---|---|---|
+| Contrôle | Élevé | Moyen | Moyen | Élevé | Faible |
+| Effort de gestion | Élevé | Faible | Faible | Très élevé | Très faible |
+| Scaling | Manuel (VM), autoscale avec un VMSS | Autoscale intégré au plan | Automatique, jusqu'à 0 | Pods et nœuds (HPA, autoscaler) | Automatique, jusqu'à 0 |
+| Coût estimé | Faible (Spot), mais LB et NAT en plus | Moyen (plan payé en continu) | Faible, à l'usage | Fort (nœuds allumés en continu) | Très faible (à l'exécution) |
+| Disponible sur Azure for Students | Oui, mais seulement en Spot (quota à 0 sinon) | Oui (non testé) | Oui, après avoir activé Microsoft.App | Bloqué en pratique par le quota de vCPU | Oui, Flex testé et déployé |
+| Décision | Retenu pour l'application web | Non retenu : moins de contrôle, pas de NSG ni de LB à concevoir | Non retenu : bonne option, mais réseau moins explicite | Non retenu : trop lourd pour un seul conteneur | Retenu pour les tâches nocturnes |
 
 ## 5. Conception du réseau
 
-*(Godwin. Décisions à intégrer)*
+*(Godwin)*
 
-- Service endpoints et network policies sur `snet-data` : ajoutés dans la PR réseau de Godwin, qui **doit être mergée avant** celle du stockage, sinon l'`apply` du stockage échoue.
-- Le NSG de `snet-data` protège les deux private endpoints (Blob et Table).
-- **NSG `nsg-app` (sur `snet-app`)** : seul le port de l'application (8000, variable `app_port`) est ouvert depuis Internet. Aucun port SSH n'est ouvert ; les sondes du Load Balancer passent par la règle par défaut `AllowAzureLoadBalancerInBound`.
-- **NSG `nsg-data` (sur `snet-data`)** : seul le port 443 est autorisé, et uniquement depuis `snet-app` (`10.0.1.0/24`). Une règle `Deny-VNet-Inbound` en priorité 4000 passe avant la règle par défaut `AllowVnetInBound` (65000) ; sans elle, tout le VNet pourrait joindre `snet-data`.
-- **Entrée publique** : une IP publique Standard statique (nom DNS `cap90-prod-frc.francecentral.cloudapp.azure.com`) et un Load Balancer Standard. La règle `rule-http-80` envoie le port 80 public vers le port 8000 de la VM ; la sonde `probe-health` interroge `GET /health` sur le port 8000 et le LB n'envoie du trafic qu'aux VM qui répondent. Le Load Balancer et l'IP ne sont appliqués qu'avec la VM, pour ne pas payer sans backend.
-- **Sortie Internet** : la VM n'a pas d'IP publique. Elle sort (installation de Docker, image de l'ACR) par une passerelle NAT Standard associée à `snet-app` uniquement ; `snet-data` n'en a pas besoin (private endpoints). La règle du LB désactive donc son propre SNAT sortant (`disable_outbound_snat = true`) : le Load Balancer et la NAT forment un ensemble qui doit être appliqué ensemble, sans quoi la VM n'a aucune sortie.
-- **Administration de la VM sans SSH** : à préciser par Godwin (`az vm run-command`, console série ou Azure Bastion, ce dernier étant payant).
+### 5.1 Diagramme réseau
+
+![Schéma réseau : VNet, subnets, NSG, Load Balancer, NAT, private endpoint](diagrams/schema-reseau.png)
+
+*Figure – schéma réseau (source modifiable : [`diagrams/schema-reseau.drawio`](diagrams/schema-reseau.drawio))*
+
+### 5.2 Plan d'adressage
+
+| Élément | Nom | Plage CIDR | Adresses utilisables | Ressources hébergées |
+|---|---|---|---|---|
+| VNet | `vnet-cap90-prod-frc` | 10.0.0.0/16 | 65 531 | – |
+| Subnet application | `snet-app` | 10.0.1.0/24 | 251 | VM de l'application (Spot), sortie par la NAT |
+| Subnet données | `snet-data` | 10.0.2.0/24 | 251 | Private endpoint Blob du stockage (pas de NAT) |
+| Subnet Function | `snet-func` | 10.0.3.0/24 | 251 | Intégration VNet de la Function (Flex), sortie par la NAT |
+
+Azure réserve 5 adresses par subnet : un /24 donne donc 251 adresses utilisables.
+
+### 5.3 Règles NSG (moindre privilège)
+
+| NSG | Prio. | Nom | Sens | Source | Destination | Port | Action | Justification |
+|---|---|---|---|---|---|---|---|---|
+| nsg-app | 100 | Allow-App-From-Internet | In | Internet | snet-app | 8000 | Allow | Trafic web relayé par le LB (80 vers 8000) |
+| nsg-app | 65001 | AllowAzureLoadBalancerInBound (défaut) | In | AzureLoadBalancer | snet-app | 8000 | Allow | Sonde /health du LB |
+| nsg-app | - | Aucune règle SSH | In | - | snet-app | 22 | Deny | Pas de SSH : run-command ou console série |
+| nsg-app | 65500 | DenyAllInBound (défaut) | In | * | * | * | Deny | Tout le reste est refusé |
+| nsg-data | 100 | Allow-HTTPS-From-App | In | snet-app | snet-data | 443 | Allow | VM vers le blob (private endpoint) |
+| nsg-data | 110 | Allow-HTTPS-From-Func | In | snet-func | snet-data | 443 | Allow | Function vers le blob (private endpoint) |
+| nsg-data | 4000 | Deny-VNet-Inbound | In | VirtualNetwork | * | * | Deny | Isole snet-data du reste du VNet |
+
+### 5.4 Point d'entrée public
+
+| Élément du Load Balancer | Configuration |
+|---|---|
+| SKU | Standard (Load Balancer et IP publique) |
+| Frontend IP | IP publique statique `pip-lb-cap90-prod-frc`, nom DNS `cap90-prod-frc.francecentral.cloudapp.azure.com` |
+| Backend pool | `bepool-app` : carte réseau de la VM dans snet-app |
+| Sonde de santé | `probe-health` : HTTP GET /health sur le port 8000, toutes les 15 s |
+| Règle de répartition | `rule-http-80` : TCP 80 vers 8000, SNAT sortant désactivé (la sortie passe par la NAT) |
+
+### 5.5 Flux de communication utilisateur → données
+
+![Flux numérotés d'une requête utilisateur et du traitement nocturne](diagrams/schema-flux.png)
+
+*Figure – flux numérotés (source modifiable : [`diagrams/schema-flux.drawio`](diagrams/schema-flux.drawio))*
+
+1. L'utilisateur envoie une requête HTTP vers l'IP publique du Load Balancer.
+2. Le Load Balancer transmet la requête du port 80 vers le port 8000 de la VM du subnet app, seulement si la sonde /health la voit saine (trafic autorisé par nsg-app).
+3. L'application obtient un jeton via sa Managed Identity.
+4. Elle lit et écrit les données en HTTPS (port 443) : les blobs par le private endpoint de snet-data (autorisé par nsg-data), les tables par le service endpoint. Le secret, lui, a été lu une seule fois dans le Key Vault au démarrage.
+5. Chaque nuit, la Function (snet-func) purge les annonces expirées et envoie les rappels, en passant elle aussi par le private endpoint ; ses sorties vers Internet (Application Insights), comme celles de la VM, passent par la passerelle NAT.
+6. La réponse revient à l'utilisateur par le Load Balancer.
 
 ## 6. Ingénierie Cloud Native
 
