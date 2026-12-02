@@ -49,7 +49,7 @@ Pour les tâches de nuit, garder une VM allumée 24 h/24 pour un traitement de q
 
 ### 4.3 Déploiement de l'application
 
-L'image est construite par la CI du dépôt application. À chaque merge sur main, le workflow `publish.yml` construit l'image Docker et la pousse dans notre ACR (`acrcap90prodfrc`), taguée avec le SHA du commit : on n'utilise jamais le tag `latest`, ce qui permet de savoir exactement quelle version tourne. La CI se connecte à Azure par OIDC, sans aucun secret stocké dans GitHub.
+L'image est construite par la CI du dépôt application. À chaque merge sur main, le workflow `publish.yml` construit l'image Docker et la pousse dans notre ACR (`acrcap90prodfrc`), taguée avec le SHA du commit : on n'utilise jamais le tag `latest`, ce qui permet de savoir exactement quelle version tourne. La CI se connecte à Azure par OIDC, sans aucun mot de passe : seuls les identifiants non sensibles de l'identité (client, tenant, abonnement) sont gardés dans les secrets GitHub.
 
 Côté VM, tout se passe au premier démarrage grâce à cloud-init, que Terraform remplit avec les noms produits par les autres modules (ACR, Key Vault, stockage, identité). Le script installe Docker et Azure CLI, se connecte avec l'identité managée user-assigned de l'application (`az login --identity`), fait un `az acr login` grâce au rôle `AcrPull`, lit le secret `secret-key` dans le Key Vault grâce au rôle `Key Vault Secrets User`, puis lance le conteneur avec `docker run` en lui passant les variables d'environnement dont l'application a besoin (`STORAGE_MODE`, `AZURE_STORAGE_ACCOUNT_NAME`, `AZURE_CLIENT_ID` et `SECRET_KEY`). Le secret reste en mémoire : il n'est jamais écrit sur le disque de la VM.
 
@@ -78,7 +78,7 @@ Pour la Function, le scaling est géré par Azure : elle descend à zéro instan
 | Effort de gestion | Élevé | Faible | Faible | Très élevé | Très faible |
 | Scaling | Manuel (VM), autoscale avec un VMSS | Autoscale intégré au plan | Automatique, jusqu'à 0 | Pods et nœuds (HPA, autoscaler) | Automatique, jusqu'à 0 |
 | Coût estimé | Faible (Spot), mais LB et NAT en plus | Moyen (plan payé en continu) | Faible, à l'usage | Fort (nœuds allumés en continu) | Très faible (à l'exécution) |
-| Disponible sur Azure for Students | Oui, mais seulement en Spot (quota à 0 sinon) | Oui (non testé) | Oui, après avoir activé Microsoft.App | Bloqué en pratique par le quota de vCPU | Oui, Flex testé et déployé |
+| Disponible sur Azure for Students | Oui, mais seulement en Spot (quota à 0 sinon) | Oui (non testé) | Oui, après avoir activé `Microsoft.App` (non testé) | Bloqué en pratique par le quota de vCPU (non testé) | Oui, Flex testé et déployé |
 | Décision | Retenu pour l'application web | Non retenu : moins de contrôle, pas de NSG ni de LB à concevoir | Non retenu : bonne option, mais réseau moins explicite | Non retenu : trop lourd pour un seul conteneur | Retenu pour les tâches nocturnes |
 
 ## 5. Conception du réseau
@@ -90,6 +90,8 @@ Pour la Function, le scaling est géré par Azure : elle descend à zéro instan
 ![Schéma réseau : VNet, subnets, NSG, Load Balancer, NAT, private endpoint](diagrams/schema-reseau.png)
 
 *Figure – schéma réseau (source modifiable : [`diagrams/schema-reseau.drawio`](diagrams/schema-reseau.drawio))*
+
+Précision : le pare-feu du Key Vault autorise `snet-app` (service endpoint) et aussi les IP de `deployer_ips` (le déployeur qui écrit le secret), ce que le schéma ne détaille pas.
 
 ### 5.2 Plan d'adressage
 
@@ -107,7 +109,7 @@ Azure réserve 5 adresses par subnet : un /24 donne donc 251 adresses utilisable
 | NSG | Prio. | Nom | Sens | Source | Destination | Port | Action | Justification |
 |---|---|---|---|---|---|---|---|---|
 | nsg-app | 100 | Allow-App-From-Internet | In | Internet | snet-app | 8000 | Allow | Trafic web relayé par le LB (80 vers 8000) |
-| nsg-app | 65001 | AllowAzureLoadBalancerInBound (défaut) | In | AzureLoadBalancer | snet-app | 8000 | Allow | Sonde /health du LB |
+| nsg-app | 65001 | AllowAzureLoadBalancerInBound (défaut) | In | AzureLoadBalancer | snet-app | * (tous) | Allow | Sonde /health du LB (règle par défaut, valable pour tous les ports) |
 | nsg-app | - | Aucune règle SSH | In | - | snet-app | 22 | Deny | Pas de SSH : run-command ou console série |
 | nsg-app | 65500 | DenyAllInBound (défaut) | In | * | * | * | Deny | Tout le reste est refusé |
 | nsg-data | 100 | Allow-HTTPS-From-App | In | snet-app | snet-data | 443 | Allow | VM vers le blob (private endpoint) |
