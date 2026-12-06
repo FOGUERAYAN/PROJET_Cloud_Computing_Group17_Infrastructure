@@ -38,22 +38,22 @@ Statut : ☐ à faire, ☑ fait.
 
 | Fig. | Fichier | À montrer | Légende | Statut |
 |---|---|---|---|---|
-| 16 | `16-stockage-reseau.png` | `stcap90prodfrc`, Networking : « Selected networks », sous-réseaux et IP autorisés | Pare-feu du stockage fermé par défaut | ☐ |
-| 17 | `17-stockage-contenu.png` | Conteneurs et tables créés | Conteneurs et tables | ☐ |
-| 18 | `18-private-endpoint.png` | Private endpoint `blob` dans `snet-data` (état Approved) | Private endpoint du stockage | ☐ |
-| 19 | `19-keyvault.png` | Key Vault : modèle RBAC, réseau restreint, secret `secret-key` listé sans sa valeur | Key Vault en RBAC | ☐ |
-| 20 | `20-acr.png` | ACR `acrcap90prodfrc`, Repositories, `cap90` avec le tag sha, compte admin désactivé | Image publiée dans l'ACR | ☐ |
-| 21 | `21-roles.png` | Rôles de l'identité de l'app (AcrPull, Key Vault Secrets User, rôles Storage) | Attributions de rôles RBAC | ☐ |
-| 22 | `22-policy.png` | Policy de tags : conformité, après l'apply de la PR de la policy | Héritage des tags obligatoires | ☐ |
+| 16 | `16-stockage-reseau.png` | `stcap90prodfrc`, Networking : « Selected networks », sous-réseaux et IP autorisés | Pare-feu du stockage fermé par défaut | ☑ |
+| 17 | `17-stockage-contenu.png` | Conteneurs (les tables ne sont pas lisibles en lecture seule) | Conteneurs et tables | ☑ |
+| 18 | `18-private-endpoint.png` | Private endpoint `blob` dans `snet-data` (état Approved) | Private endpoint du stockage | ☑ |
+| 19 | `19-keyvault.png`, `19b-keyvault-reseau.png` | Key Vault : modèle RBAC, réseau restreint, secret `secret-key` listé sans sa valeur | Key Vault en RBAC | ☑ |
+| 20 | `20-acr.png` | ACR `acrcap90prodfrc`, Repositories, `cap90` avec le tag sha, compte admin désactivé | Image publiée dans l'ACR | ☑ |
+| 21 | `21-roles.png` | Rôles de l'identité de l'app (AcrPull, Key Vault Secrets User, rôles Storage) | Attributions de rôles RBAC | ☑ |
+| 22 | `22-policy.png`, `22b-policy-ressources.png` | Policy de tags : conformité, après l'apply de la PR de la policy | Héritage des tags obligatoires | ☑ |
 
 ## Supervision et coûts (Maroua)
 
 | Fig. | Fichier | À montrer | Légende | Statut |
 |---|---|---|---|---|
-| 23 | `23-appinsights.png` | Application Insights : requêtes visibles | Requêtes de l'application | ☐ |
-| 24 | `24-alertes.png` | Les 3 alertes et le test de disponibilité | Alertes et test de `/health` | ☐ |
-| 25 | `25-dashboard.png` | Tableau de bord « Cap90 - Supervision » | Tableau de bord | ☐ |
-| 26 | `26-budget.png` | Budget et coûts du groupe de ressources | Budget | ☐ |
+| 23 | `23-appinsights.png` | Application Insights : requêtes visibles | Requêtes de l'application | ☑ |
+| 24 | `24-alertes.png` | Les 3 alertes et le test de disponibilité | Alertes et test de `/health` | ☑ |
+| 25 | `25-dashboard.png` | Tableau de bord « Cap90 - Supervision » | Tableau de bord | ☑ |
+| 26 | `26-budget.png`, `26b-cost-analysis.png` | Budget et coûts du groupe de ressources | Budget | ☑ |
 | 27 | `27-eviction-spot.png` | Journal d'activité ou e-mail d'alerte lors d'une éviction de la VM Spot, si elle se reproduit | Éviction de la VM Spot et relance | ☐ |
 
 ## Application (Hafsatou)

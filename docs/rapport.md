@@ -163,6 +163,10 @@ Deux solutions complémentaires sont utilisées, au sein d'un même compte de st
 
 Le stockage objet (Blob) convient aux fichiers et aux images. Le stockage Table, une base NoSQL clé-valeur, convient aux données structurées et simples de l'application. Table Storage a été préféré à une base relationnelle ou à Cosmos DB pour son coût très faible et sa simplicité, suffisants pour le volume visé. Le stockage fichier, bloc et file d'attente n'a pas été retenu : une file d'attente constituerait une évolution possible pour découpler le dépôt d'une annonce du traitement de sa photo.
 
+![Conteneurs du compte de stockage](captures/17-stockage-contenu.png)
+
+*Figure 17 – conteneurs du compte `stcap90prodfrc` : `annonces-photos`, `coffre` et `medias-lille`, tous en accès anonyme « Private » (le conteneur `$logs` est créé par Azure). La liste des tables n'est pas lisible depuis un compte en lecture seule.*
+
 ### 3.3 Niveaux d'accès (Hot / Cool / Cold / Archive)
 
 Les conteneurs sont créés au niveau Hot, adapté aux données consultées fréquemment : c'est le cas des tables et des photos des lieux, lues à chaque visite.
@@ -204,6 +208,14 @@ L'accès au stockage combine plusieurs mesures :
 - **Restriction réseau** : les règles du compte refusent tout accès par défaut et n'autorisent que les sous-réseaux de l'application, des données et de la fonction, ainsi que les adresses IP des déployeurs. Un private endpoint place le point d'accès Blob dans le sous-réseau des données, avec une zone DNS privée associée au réseau virtuel.
 - **Contrôle d'accès au moindre privilège** : l'identité de l'application reçoit uniquement les rôles Storage Blob Data Contributor, Storage Table Data Contributor et Storage Blob Delegator, limités à ce compte. L'identité de la fonction planifiée reçoit seulement les deux rôles de données, sans le Blob Delegator dont elle n'a pas besoin.
 - **Partage sécurisé** : le lien de partage de 24 heures du coffre-fort est une User Delegation SAS, signée grâce à l'identité managée et non à une clé de compte. Il donne un accès en lecture seule à un seul fichier, pour une durée limitée.
+
+![Réseau du compte de stockage : accès depuis les réseaux sélectionnés](captures/16-stockage-reseau.png)
+
+*Figure 16 – restriction réseau du compte de stockage : accès public activé uniquement depuis les réseaux sélectionnés (3 réseaux virtuels, 1 adresse IP, 1 exception).*
+
+![Private endpoint du stockage](captures/18-private-endpoint.png)
+
+*Figure 18 – private endpoint `pe-stcap90prodfrc-blob` du compte de stockage, connexion approuvée.*
 
 ## 4. Conception du calcul
 
@@ -489,6 +501,10 @@ Deux pièges d'OIDC ont été rencontrés : le refus de créer une application E
 
 *Figure 7 – identifiants fédérés de l'identité managée `id-cap90-github` : `github-main` (sujet classique) et `github-main-immuable` (sujet immuable envoyé par GitHub).*
 
+![Image cap90 dans l'ACR](captures/20-acr.png)
+
+*Figure 20 – dépôt `cap90` de l'ACR `acrcap90prodfrc` : un tag par SHA de commit, jamais `latest`.*
+
 ### 6.7 Organisation de l'Infrastructure as Code
 
 **Modules**
@@ -590,7 +606,9 @@ Les rôles relatifs au stockage sont attribués par le module Terraform `storage
 
 Après le déploiement, les attributions RBAC de l'identité managée de l'application (`id-cap90-prod-frc-app`) ont été vérifiées dans le portail Azure, dans la rubrique « Attributions de rôles Azure ». Les cinq rôles attendus sont présents sur les ressources correspondantes : AcrPull, Key Vault Secrets User, Storage Blob Data Contributor, Storage Table Data Contributor et Storage Blob Delegator.
 
-*Figure 7.2 – Vérification des attributions RBAC. (capture à ajouter)*
+![Attributions de rôles de l'identité de l'application](captures/21-roles.png)
+
+*Figure 21 (7.2) – attributions RBAC de l'identité `id-cap90-prod-frc-app` dans le portail Azure : AcrPull, Key Vault Secrets User, Storage Blob Delegator, Storage Table Data Contributor et Storage Blob Data Contributor.*
 
 ### 7.3 Gestion des secrets
 
@@ -602,6 +620,12 @@ Après le déploiement, les attributions RBAC de l'identité managée de l'appli
 - Pare-feu en `Deny` par défaut. Sont autorisés : le sous-réseau `snet-app` (service endpoint `Microsoft.KeyVault`), les IP des déployeurs, et les services Azure de confiance (`bypass = AzureServices`).
 - Suppression logique de 7 jours.
 - Journaux d'audit (`AuditEvent`) envoyés vers Log Analytics.
+
+![Key Vault kv-cap90-prod-frc : vue d'ensemble](captures/19-keyvault.png)
+
+![Key Vault : pare-feu et réseaux virtuels](captures/19b-keyvault-reseau.png)
+
+*Figure 19 – Key Vault `kv-cap90-prod-frc` : suppression logique activée, protection contre la purge désactivée, tags `environment`, `owner` et `project` ; accès limité aux réseaux et IP sélectionnés (`vnet-cap90-prod-frc`, une adresse de déployeur, masquée).*
 
 **Valeurs fournies hors Git.** L'adresse e-mail utilisée pour les alertes et les adresses IP des déployeurs sont transmises à Terraform au moyen de variables d'environnement lors de l'exécution de la commande `terraform apply`. Ces informations ne sont enregistrées ni dans le dépôt GitHub public, ni dans les fichiers `.tfvars`, ni dans le code source.
 
@@ -656,9 +680,13 @@ L'effet Modify a été retenu afin de corriger automatiquement les tags manquant
 
 **Application et vérification.** La PR #30, qui introduit les trois assignations de stratégie, leurs identités managées et les tâches de remédiation, a été fusionnée puis appliquée avec Terraform. L'exécution de `terraform apply` a créé neuf ressources, sans modification ni suppression de ressources existantes.
 
-La conformité des ressources sera vérifiée dans le portail Azure, dans la rubrique Azure Policy → Compliance, au niveau du groupe de ressources, après l'exécution des tâches de remédiation.
+**Vérification de la conformité (5 décembre 2026).** Dans le portail Azure (Azure Policy → Compliance), chacune des trois assignations évalue 31 ressources du groupe `rg-cap90-prod-frc` : 30 sont conformes (97 %) et une ne l'est pas. La seule ressource non conforme est le groupe d'actions système « Application Insights Smart Detection », créé automatiquement par Azure ; la VM, son disque système, l'ACR, le Key Vault, les alertes, le test de disponibilité et les identités sont conformes.
 
-*Figure 7.5 – État de conformité des stratégies Azure Policy appliquées aux tags obligatoires. (capture à ajouter)*
+![Conformité des trois assignations de policy sur les tags](captures/22-policy.png)
+
+![Ressources évaluées par l'assignation du tag owner](captures/22b-policy-ressources.png)
+
+*Figure 22 (7.5) – conformité des trois assignations « Hériter du tag … du groupe de ressources » (97 %, 30 ressources conformes sur 31) et détail des ressources évaluées pour le tag `owner` : la VM et son disque système sont conformes.*
 
 ### 7.6 Supervision
 
@@ -674,26 +702,34 @@ La variable `APPLICATIONINSIGHTS_CONNECTION_STRING` est prévue dans le contrat 
 
 **Correctif apporté.** Azure ajoute automatiquement un tag système de type `hidden-link` au test de disponibilité. Cette modification entraînait un écart permanent dans le résultat de `terraform plan`, même en l'absence de changement volontaire de configuration. Pour éviter cette différence récurrente, un bloc `lifecycle { ignore_changes = [tags] }` a été ajouté afin que Terraform ignore les modifications des tags effectuées automatiquement par Azure (PR #29).
 
+![Application Insights : requêtes, temps de réponse et disponibilité sur 30 jours](captures/23-appinsights.png)
+
+*Figure 23 – Application Insights `appi-cap90-prod-frc` sur 30 jours : le test de disponibilité de `/health` est actif (la courbe de disponibilité chute pendant les arrêts de la VM, avec une moyenne de 26 %) ; seules 2 requêtes serveur sont enregistrées, ce qui rejoint la limite sur la télémétrie envoyée par le code de l'application.*
+
 ### 7.7 Règles d'alerte
 
 Plusieurs règles d'alerte sont configurées pour suivre la disponibilité, les erreurs HTTP, la latence et la consommation du budget.
 
 | Alerte | Signal | Condition | Sévérité | Fenêtre | Fréquence |
 |---|---|---|---|---|---|
-| Disponibilité | `availabilityResults/availabilityPercentage` (moyenne) | Inférieure à 90 % | 1 – Critique | 15 min | 5 min |
-| Erreurs HTTP | `requests/failed` (nombre) | Supérieur à 5 | 2 – Erreur | 5 min | 1 min |
-| Latence | `requests/duration` (moyenne) | Supérieure à 2 000 ms | 3 – Avertissement | 15 min | 5 min |
-| Budget | Budget mensuel du groupe de ressources | 80 % consommé (réel) et 100 % (prévisionnel) sur 50 $ | — | Mensuelle | Mensuelle |
+| Disponibilité | `availabilityResults/availabilityPercentage` (moyenne) | Inférieure à 90 % | 1 – Error | 15 min | 5 min |
+| Erreurs HTTP | `requests/failed` (nombre) | Supérieur à 5 | 2 – Warning | 5 min | 1 min |
+| Latence | `requests/duration` (moyenne) | Supérieure à 2 000 ms | 3 – Informational | 15 min | 5 min |
+| Budget | Budget mensuel du groupe de ressources | 80 % consommé (réel) et 100 % (prévisionnel) sur 50 € | — | Mensuelle | Mensuelle |
 
 L'alerte « Erreurs HTTP » s'appuie sur la métrique `requests/failed`, qui comptabilise les requêtes en échec, notamment les réponses HTTP dont le code est supérieur ou égal à 400. Cette métrique ne permet donc pas d'isoler uniquement les erreurs serveur 5xx. Une détection plus précise nécessiterait une requête KQL filtrant les codes de réponse HTTP concernés.
 
-*Figure 7.7 – Règles d'alerte configurées dans Azure Monitor. (capture à ajouter)*
+![Règles d'alerte Azure Monitor](captures/24-alertes.png)
+
+*Figure 24 (7.7) – les trois règles d'alerte de métrique sur Application Insights, activées. Les niveaux de sévérité sont ceux du portail (1 – Error, 2 – Warning, 3 – Informational).*
 
 ### 7.8 Tableau de bord
 
 Le tableau de bord `dash-cap90-prod-frc` est déployé à l'aide de Terraform. Il regroupe une description du service, le nombre total de requêtes et le nombre de requêtes en échec. Ces indicateurs permettent de suivre rapidement l'activité de l'application et d'identifier d'éventuels problèmes de réponse.
 
-*Figure 7.8 – Tableau de bord de supervision Azure. (capture à ajouter ; numérotée 7.5 dans le Word, doublon avec la figure de conformité)*
+![Tableau de bord Cap90 - Supervision](captures/25-dashboard.png)
+
+*Figure 25 (7.8) – tableau de bord « Cap90 - Supervision » : description, requêtes et requêtes en échec (aucune requête sur les dernières 24 heures, la VM étant arrêtée).*
 
 ### 7.9 Limites de cette section
 
@@ -734,7 +770,13 @@ En intégrant la machine virtuelle et son disque, estimés respectivement entre 
 
 **Observation des coûts en conditions réelles.** La mesure réalisée par l'équipe en conditions réelles fait apparaître un coût d'environ 2,5 USD par jour lorsque le Load Balancer, la NAT Gateway et la machine virtuelle sont déployés simultanément. Cette valeur correspond à une observation ponctuelle et dépend notamment de la durée réelle de fonctionnement des ressources. Elle ne doit donc pas être confondue avec une estimation mensuelle calculée sur la base d'une infrastructure active 24 h/24.
 
-*Figure 8.1 – Estimation des coûts. (capture à ajouter)*
+**Relevé réel dans Cost Management (6 décembre 2026).** Pour le groupe `rg-cap90-prod-frc`, le coût cumulé en décembre est de **11,59 €**, la prévision du mois de **61,33 €** pour un budget de **50 €** par mois (budget créé le 1er novembre 2026). Par service, la NAT Gateway représente 5,15 €, Azure Monitor 2,46 €, le réseau virtuel 2,27 €, le Container Registry 0,78 € et le stockage environ 0,4 €. La NAT Gateway est donc bien le premier poste, ce qui confirme l'estimation ci-dessus ; la prévision dépasse légèrement le budget si l'infrastructure reste déployée tout le mois.
+
+![Budget du groupe de ressources](captures/26-budget.png)
+
+![Analyse des coûts du groupe de ressources](captures/26b-cost-analysis.png)
+
+*Figure 26 – budget mensuel de 50 € et analyse des coûts réels du groupe de ressources (portail Azure, Cost Management).*
 
 ### 8.1 Hypothèses
 
@@ -755,7 +797,7 @@ En pratique, l'infrastructure n'est pas déployée en permanence. L'équipe exé
 
 **Supervision.** La fréquence du test de disponibilité et le nombre de régions utilisées peuvent être réduits pour limiter les coûts. Le quota journalier d'ingestion de Log Analytics, fixé à 0,5 Go, ainsi que la rétention des données de 30 jours permettent également de maîtriser les dépenses liées à la supervision.
 
-**Budget et alertes de coût.** Un budget mensuel de 50 USD est configuré pour le groupe de ressources. Des alertes sont prévues à 80 % de consommation réelle et à 100 % de consommation prévisionnelle afin de prévenir l'équipe et d'anticiper les éventuels dépassements. Ces alertes permettent de suivre les dépenses, mais ne bloquent pas automatiquement la consommation.
+**Budget et alertes de coût.** Un budget mensuel de 50 € est configuré pour le groupe de ressources. Des alertes sont prévues à 80 % de consommation réelle et à 100 % de consommation prévisionnelle afin de prévenir l'équipe et d'anticiper les éventuels dépassements. Ces alertes permettent de suivre les dépenses, mais ne bloquent pas automatiquement la consommation.
 
 **Tags.** Les tags `project` et `owner` permettent d'identifier les ressources associées au projet et à l'équipe dans Azure Cost Management. Ils facilitent l'analyse et le suivi des coûts, sans réduire directement les dépenses.
 
