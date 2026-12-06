@@ -2,7 +2,7 @@
 
 Projet Cloud Computing, JUNIA ISEN, équipe 17. Rendu : 7 décembre 2026.
 
-> Brouillon vivant. Les sections 2, 6, 9 et 10 sont rédigées par Rayan. Pour les autres, on garde ici les décisions prises, à reprendre par leur auteur.
+> Brouillon vivant, numéroté comme le modèle de rapport Word. Rédigées : sections 2, 6, 9 et 10 (Rayan), 4 et 5 (Godwin). À reprendre par leur auteur : 1 et 3 (Hafsatou), 7 et 8 (Maroua, version Word à transposer).
 
 ## 1. Contexte et objectifs
 
@@ -10,14 +10,64 @@ Projet Cloud Computing, JUNIA ISEN, équipe 17. Rendu : 7 décembre 2026.
 
 ## 2. Vue d'ensemble de l'architecture
 
-*(Rayan, à compléter avec le schéma `docs/diagrams/`)*
+*(Rayan, avec l'aide de toute l'équipe)*
 
-- Application Flask (Python 3.12, Gunicorn, port 8000) dans un conteneur Docker, exécutée sur une VM Azure derrière un Load Balancer, sonde de santé `GET /health`.
-- Données : un compte de stockage `stcap90prodfrc` (Blob : `coffre`, `annonces-photos`, `medias-lille` ; Table : `profils`, `etapes`, `annonces`, `heures`).
-- Réseau : VNet `10.0.0.0/16`, sous-réseau app `10.0.1.0/24` et sous-réseau data `10.0.2.0/24`.
-- Authentification de l'application aux services Azure : identité managée (`DefaultAzureCredential`), sans clé ni mot de passe.
-- Infrastructure décrite en Terraform, découpée en modules `network`, `compute`, `storage`, `security`, `monitoring`. L'état est conservé dans un compte de stockage distinct (remote state).
-- Les noms partagés entre l'application et l'infrastructure sont fixés dans le contrat d'interface (README du dépôt infrastructure).
+### 2.1 Diagramme global
+
+![Schéma d'architecture global : utilisateur, Load Balancer, VNet et sous-réseaux, VM, Function, stockage, Key Vault, ACR, supervision](diagrams/schema-reseau.png)
+
+*Figure 2.1 – schéma d'architecture global (source modifiable : [`diagrams/schema-reseau.drawio`](diagrams/schema-reseau.drawio)). Le détail des flux d'une requête est dans la figure de la section 5.5.*
+
+### 2.2 Description des composants
+
+| Composant | Service Azure | Rôle | Module Terraform |
+|---|---|---|---|
+| Point d'entrée | Load Balancer Standard + IP publique statique | Reçoit le port 80 et l'envoie vers le port 8000 de la VM ; la sonde `GET /health` ne laisse passer que les instances saines | `network` |
+| Sortie Internet | NAT Gateway | Sortie de la VM et de la Function (Docker, ACR, Application Insights) sans IP publique | `network` |
+| Application web | VM Linux Spot (Docker) | Exécute le conteneur Cap90 (Flask + Gunicorn, port 8000) | `compute` |
+| Traitement asynchrone | Azure Function (Flex Consumption) | Minuteur nocturne : purge des annonces expirées, rappels des démarches | `compute` |
+| Stockage objet | Blob Storage (ZRS) | Conteneurs `coffre`, `annonces-photos`, `medias-lille` | `storage` |
+| Stockage structuré | Table Storage | Tables `profils`, `etapes`, `annonces`, `heures` | `storage` |
+| Registre d'images | Azure Container Registry (Basic) | Images `cap90:<sha du commit>` | `security` |
+| Secrets | Azure Key Vault (RBAC) | Secret `secret-key` (`SECRET_KEY` de l'application) | `security` |
+| Identités | Identités managées user-assigned (application, Function, CI) | Authentification sans mot de passe | `security`, `compute` |
+| Gouvernance | Azure Policy | Héritage des tags `owner`, `project`, `environment` | racine (`policy.tf`) |
+| Supervision | Log Analytics, Application Insights, alertes, budget, tableau de bord | Disponibilité, erreurs, latence, coûts | `monitoring` |
+
+L'ACR est dans le module `security` (et non `compute`). Il n'y a pas de Queue Storage : les messages asynchrones n'étaient pas nécessaires, la Function est déclenchée par un minuteur.
+
+### 2.3 Fonctionnement général
+
+Un utilisateur ouvre l'application par son nom DNS public. La requête HTTP arrive sur le Load Balancer (port 80), qui la transmet au port 8000 de la VM si la sonde `/health` la voit saine. Le conteneur Cap90 répond et, pour les données, obtient un jeton avec son identité managée : il lit et écrit les blobs (coffre-fort, photos) par le private endpoint du stockage et les tables (profils, démarches, annonces, heures) par le service endpoint, sans clé ni mot de passe. La clé de signature des sessions (`SECRET_KEY`) a été lue une seule fois dans le Key Vault au démarrage de la VM et reste en mémoire.
+
+Chaque nuit à 03:00 UTC, la Function purge les annonces de plus de 30 jours (et leurs photos) et journalise les rappels des démarches proches ou en retard. Elle utilise sa propre identité et passe par `snet-func`.
+
+Côté livraison, la CI de l'application construit l'image et la publie dans l'ACR par OIDC ; la VM la récupère au démarrage avec son identité. L'infrastructure est décrite en Terraform, avec un état distant dans un compte de stockage à part.
+
+### 2.4 Options envisagées et choix retenus
+
+| Décision | Options envisagées | Choix | Justification |
+|---|---|---|---|
+| Hébergement de l'application | VM / VMSS / App Service / Container Apps / AKS | VM Linux en Spot | Contrôle du démarrage (ACR, Key Vault, identité), placement naturel dans le VNet derrière le Load Balancer, coût le plus bas ; imposée en Spot par le quota (section 4.2) |
+| Traitement en arrière-plan | Function / WebJob / 2e VM | Function Flex Consumption | Ne coûte rien entre deux exécutions et s'intègre au VNet pour joindre le stockage fermé à Internet |
+| Données structurées | Table Storage / Cosmos DB / Azure SQL | Table Storage | Données simples (profils, démarches, annonces), même compte que les blobs, accès par identité, coût négligeable ; Cosmos DB et Azure SQL ajoutent coût et complexité sans besoin de requêtes relationnelles |
+| Point d'entrée | Load Balancer / Application Gateway / Front Door | Load Balancer Standard | Couche 4, simple, peu coûteux et suffisant pour une VM ; Application Gateway ou Front Door apporteraient HTTPS et pare-feu applicatif mais coûtent plus et dépassent le périmètre (limite assumée en section 9) |
+| Sortie Internet | IP publique sur la VM / règle de sortie du LB / NAT Gateway | NAT Gateway | La VM reste sans IP publique ; environ 33 $ par mois, premier poste de coût (section 8) |
+| Authentification aux services | Clés d'accès / secrets / identités managées | Identités managées + RBAC | Aucun mot de passe à stocker ni à renouveler |
+
+### 2.5 Correspondance avec les exigences du sujet
+
+| Exigence du sujet | Réalisation dans le projet | Statut |
+|---|---|---|
+| 2 solutions de stockage | Blob Storage (3 conteneurs) et Table Storage (4 tables), section 3 | ☑ |
+| 2 composants de calcul différents | VM Spot (IaaS) et Function Flex Consumption (serverless), section 4 | ☑ |
+| VNet + 2 subnets + NSG + point d'entrée public | VNet `10.0.0.0/16`, 3 sous-réseaux (`snet-app`, `snet-data`, `snet-func`), NSG sur app et data, Load Balancer Standard, section 5 | ☑ |
+| Managed Identity + Key Vault + RBAC | Identités user-assigned (application, Function), Key Vault en RBAC, rôles au moindre privilège, section 7 | ☑ |
+| Policy Assignment | 3 assignations `Inherit a tag from the resource group if missing` (effet `modify`), appliquées, section 7.5 | ☑ |
+| Tags `owner` / `project` / `environment` | Définis dans `local.tags` et hérités par la policy, section 7.4 | ☑ |
+| ≥ 3 alertes + dashboard | 3 alertes de métrique, budget à 2 seuils et tableau de bord (la télémétrie envoyée par le code de l'application reste à confirmer, section 7.9) | ☑ |
+| Remote state + locking | Compte `sttfstatecap90gd`, conteneur `tfstate`, verrouillage par bail du blob (section 6.7) | ☑ |
+| CI application + CI infrastructure, `main` protégée | Deux pipelines, protection de `main` sur les deux dépôts (section 6) | ☑ |
 
 ## 3. Conception du stockage
 
@@ -143,45 +193,162 @@ Azure réserve 5 adresses par subnet : un /24 donne donc 251 adresses utilisable
 
 *(Rayan)*
 
-### 6.1 Organisation du code
+### 6.1 Organisation des dépôts
 
-Deux dépôts publics : l'application et l'infrastructure. Le développement est en trunk-based : branches courtes (`feat/…`, `fix/…`, `docs/…`, `ci/…`), messages en Conventional Commits, un modèle de Pull Request commun. L'application respecte les principes 12-Factor : toute la configuration passe par des variables d'environnement, aucune clé n'est écrite dans le code.
+Deux dépôts publics, dans le compte GitHub du propriétaire : l'application et l'infrastructure.
 
-### 6.2 Intégration continue
+```
+PROJET-Cloud_Computing_Group17/            # dépôt application
+├── app/                  # code Flask (routes, services, templates, statiques)
+├── function/             # code de l'Azure Function (minuteur nocturne)
+├── scripts/              # scripts ponctuels (chargement des médias, migration…)
+├── tests/                # tests pytest de l'application
+├── Dockerfile            # image Cap90 (utilisateur non root, port 8000)
+├── docker-compose.yml    # développement local avec l'émulateur Azurite
+├── requirements.txt / requirements-dev.txt
+└── .github/workflows/    # ci.yml, publish.yml, deploy-function.yml
 
-| Dépôt | Job | Vérifications |
+PROJET_Cloud_Computing_Group17_Infrastructure/   # dépôt infrastructure
+├── main.tf backend.tf providers.tf variables.tf outputs.tf
+├── security.tf policy.tf # câblage des modules security et monitoring, policy de tags
+├── modules/
+│   ├── network/          # VNet, sous-réseaux, NSG, Load Balancer, NAT
+│   ├── storage/          # compte, conteneurs, tables, cycle de vie, private endpoint
+│   ├── compute/          # VM Spot, cloud-init, Function Flex
+│   ├── security/         # identité, ACR, Key Vault, secret
+│   └── monitoring/       # Log Analytics, Application Insights, alertes, budget, dashboard
+├── envs/prod.tfvars      # valeurs de l'environnement, aucune valeur secrète
+├── docs/                 # ce rapport, schémas, captures, documents d'initialisation
+└── .github/workflows/    # ci.yml (terraform + gitleaks)
+```
+
+Le contrat d'interface (README du dépôt infrastructure) fixe les noms partagés entre les deux dépôts et les membres.
+
+### 6.2 Stratégie de branches
+
+Développement en *trunk-based* : `main` est la seule branche longue, les branches de travail sont courtes (`feat/<sujet>`, `fix/<sujet>`, `docs/<sujet>`, `ci/<sujet>`) et se terminent par une Pull Request. Un modèle de PR commun (description, type de changement, vérifications) est utilisé sur les deux dépôts.
+
+Règles de protection de `main`, identiques sur les deux dépôts :
+
+| Règle | Valeur |
+|---|---|
+| Pull Request obligatoire | oui, pas de push direct |
+| Approbation | 1, du code owner (`CODEOWNERS`) ; invalidée par un nouveau commit |
+| Checks obligatoires | application : `lint-test`, `docker-build`, `gitleaks` ; infrastructure : `terraform`, `gitleaks` |
+| Branche à jour avec `main` | exigée avant merge |
+| Force push et suppression de `main` | interdits |
+| Mode de merge | *Squash and merge* uniquement (merge et rebase désactivés), branche supprimée après merge : un commit par PR sur `main` |
+
+Le propriétaire des dépôts garde la possibilité de contourner ces règles pour ses propres PR, qu'il ne peut pas approuver lui-même. Les dépôts sont publics, car la protection de branche n'est pas disponible en dépôt privé sur un compte gratuit.
+
+Les retours de relecture sont écrits dans la review de la PR, avec des remarques **bloquantes** (à traiter avant merge) et **non bloquantes** (à prendre en compte ensuite). Exemple : la relecture du module de stockage a demandé une règle du NSG de `snet-data` pour la Function ; Godwin l'a ajoutée dans la PR suivante.
+
+*Figures 3 et 4 (voir [`captures.md`](captures.md)) : règles de protection de `main` et PR bloquée en attente de review.*
+
+### 6.3 Conventions de commit
+
+Les messages suivent les *Conventional Commits* : `feat:`, `fix:`, `docs:`, `ci:`, `chore:`, avec une portée facultative. Comme le merge est en squash, le titre de la PR devient le message du commit sur `main`. Exemples réels :
+
+- `feat(network): service endpoint Microsoft.KeyVault sur snet-app (#16)`
+- `fix(compute): ignore AzureWebJobsStorage ajouté par le provider, max 10 instances (#38)`
+- `ci: ajoute le déploiement de la Function par OIDC (#9)`
+- `docs: documente le sujet OIDC immuable, l'éviction Spot et l'identité de la Function (#26)`
+
+Aucun secret n'est écrit dans un commit : un job `gitleaks` analyse tout l'historique à chaque PR.
+
+### 6.4 Pipeline CI – application
+
+Workflow `ci.yml`, déclenché sur chaque PR vers `main` et sur chaque push sur `main`.
+
+| Job | Étape | Outil | Objectif |
+|---|---|---|---|
+| `lint-test` | Récupération du code | `actions/checkout` | Récupérer le code |
+| `lint-test` | Lint et format | `ruff check`, `ruff format --check` | Qualité du code |
+| `lint-test` | Tests | `pytest` (application et Function, plus de 230 tests) | Vérifier le fonctionnement ; un test absent fait échouer la CI |
+| `docker-build` | Build | `docker build` | Vérifier que l'image se construit |
+| `docker-build` | Contrôle de l'image | `docker run` | Vérifier l'utilisateur non root, puis démarrer le conteneur et `GET /health` = 200 |
+| `gitleaks` | Recherche de secrets | gitleaks | Détecter un secret dans tout l'historique |
+
+Les dépendances de développement sont à versions fixées (`requirements-dev.txt`) et mises en cache pour des résultats reproductibles. L'image publiée n'est pas poussée par ce workflow : la publication est séparée (section 6.6).
+
+*Figure 1 : exécution réussie de la CI de l'application.*
+
+### 6.5 Pipeline CI – infrastructure
+
+Workflow `ci.yml` du dépôt infrastructure.
+
+| Étape | Commande | Objectif |
 |---|---|---|
-| Application | `lint-test` | `ruff check`, `ruff format --check`, `pytest` (233 tests) |
-| Application | `docker-build` | construction de l'image, vérification qu'elle tourne en utilisateur non root, démarrage du conteneur puis `GET /health` = 200 |
-| Application | `gitleaks` | recherche de secrets dans tout l'historique Git |
-| Infrastructure | `terraform` | `terraform fmt -check`, `init -backend=false`, `validate`, `tflint` |
-| Infrastructure | `gitleaks` | recherche de secrets |
+| Format | `terraform fmt -check -recursive` | Style homogène |
+| Init | `terraform init -backend=false` | Préparer la validation sans toucher à l'état distant |
+| Validation | `terraform validate` | Syntaxe et cohérence |
+| Analyse | `tflint` | Bonnes pratiques (variables inutilisées, versions) |
+| Secrets | `gitleaks` | Détecter un secret dans les fichiers et l'historique |
 
-Dépendances de développement à versions fixées (`requirements-dev.txt`) pour des résultats reproductibles. Un test qui ne trouverait aucun test fait échouer la CI.
+Il n'y a pas de `terraform plan` dans la CI : l'état distant et les pare-feux du Key Vault et du stockage sont filtrés par IP, et donner à la CI un rôle assez large pour planifier et appliquer a été jugé disproportionné pour ce projet. Le `plan` est lancé à la main par un membre de l'équipe, toujours avec `-var-file=envs/prod.tfvars`, et son résultat est collé dans la PR avant l'`apply`.
 
-### 6.3 Conteneur
+*Figure 2 : exécution réussie de la CI de l'infrastructure.*
 
-Image `python:3.12.16-slim-trixie` à version exacte, utilisateur `cap90` sans privilèges, port 8000, `HEALTHCHECK` sur `/health`, `.dockerignore` présent. Aucune image `latest` : l'image publiée est taguée avec le SHA du commit.
+### 6.6 Pipeline CD
 
-### 6.4 Protection de `main` et gouvernance
+Deux workflows déploient automatiquement après une CI verte sur `main` (ou à la demande), tous deux authentifiés par **OIDC** (`azure/login`), sans mot de passe : un identifiant fédéré de l'identité managée `id-cap90-github` limite l'accès au dépôt applicatif et à la branche `main`.
 
-Les retours de relecture sont écrits dans la review de la PR, avec des remarques bloquantes (à traiter avant merge) et non bloquantes (à prendre en compte ensuite). Plusieurs remarques de relecture ont déjà été reprises par leurs auteurs : par exemple, le NSG de `snet-data` proposé par Godwin répond à la remarque de Rayan sur la PR des service endpoints (autoriser le 443 depuis `snet-app`).
+- **Publication de l'image (`publish.yml`)** : construit l'image Docker et la pousse dans l'ACR sous le tag du SHA du commit (jamais `latest`). Le workflow s'ignore tant que la variable `ACR_NAME` n'est pas définie. Le rôle `AcrPush` de l'identité est attribué par Terraform.
+- **Déploiement de la Function (`deploy-function.yml`)** : déploie le dossier `function/` avec `Azure/functions-action` (Flex Consumption, construction à distance). Il supprime d'abord le paramètre `AzureWebJobsStorage` ajouté par le provider Terraform s'il est présent. Rôle `Website Contributor` sur la Function, attribué par Terraform.
 
+La mise à jour de la VM n'est pas automatique : on change `app_image_tag` (SHA publié) dans `envs/prod.tfvars` et un `terraform apply` recrée la VM avec la nouvelle image. Chaque version déployée est donc tracée dans Git.
 
-Règles sur les deux dépôts :
+Deux pièges d'OIDC ont été rencontrés : le refus de créer une application Entra ID (solution : identité managée avec identifiant fédéré) et le sujet OIDC « immuable » envoyé par GitHub (solution : second identifiant fédéré). Le détail est dans [`oidc-github-azure.md`](oidc-github-azure.md) et en section 9.
 
-- Pull Request obligatoire, avec une approbation du code owner (fichier `CODEOWNERS`) ; les approbations sont invalidées par un nouveau commit.
-- Checks obligatoires : `lint-test`, `docker-build`, `gitleaks` (application) ; `terraform`, `gitleaks` (infrastructure) ; branche à jour avec `main`.
-- Force push et suppression de `main` interdits.
-- Seul le mode « Squash and merge » est autorisé, et les branches sont supprimées après merge : un commit par PR sur `main`.
+*Figures 6 et 7 : publication réussie et identifiants fédérés.*
 
-Le propriétaire des dépôts garde la possibilité de contourner ces règles pour ses propres PR, qu'il ne peut pas approuver lui-même.
+### 6.7 Organisation de l'Infrastructure as Code
 
-### 6.5 Publication de l'image (déploiement continu)
+**Modules**
 
-Le workflow `publish.yml` publie l'image dans l'Azure Container Registry après une CI verte sur `main` (ou à la demande). L'authentification GitHub → Azure se fait par **OIDC** (`azure/login`), sans mot de passe : un identifiant fédéré limite l'accès au dépôt applicatif et à la branche `main`. Le workflow s'ignore tant que le nom de l'ACR n'est pas défini. Le premier essai a échoué (`AADSTS700213`) parce que GitHub envoie un sujet OIDC *immuable* (avec les identifiants numériques du propriétaire et du dépôt) : un second identifiant fédéré a été ajouté avec ce sujet, plus sûr que le nom seul. L'identité est dans l'abonnement de Rayan, l'ACR dans celui de Godwin (même tenant) : `AZURE_SUBSCRIPTION_ID` pointe sur celui de Godwin et le rôle `AcrPush` est attribué par Terraform. L'image `cap90:<sha>` a ensuite été publiée avec succès. Le détail des actions manuelles est dans [`oidc-github-azure.md`](oidc-github-azure.md).
+| Module | Ressources créées | Entrées principales | Sorties principales |
+|---|---|---|---|
+| `network` | VNet, 3 sous-réseaux, NSG app et data, IP publique, Load Balancer, NAT | `name_suffix`, plages des sous-réseaux, `app_port` | `subnet_app_id`, `subnet_data_id`, `subnet_func_id`, `lb_backend_pool_id`, `app_fqdn` |
+| `storage` | Compte ZRS, 3 conteneurs, 4 tables, cycle de vie, private endpoint blob, rôles RBAC | `allowed_subnet_ids`, `allowed_ips`, `principal_ids`, `function_principal_ids` | `storage_account_name`, `storage_account_id`, `primary_blob_endpoint` |
+| `compute` | VM Spot, NIC, cloud-init, plan et app Flex Consumption, identité de la Function, stockage d'exécution | sous-réseaux, identité et ACR de l'application, `app_image`, Key Vault, stockage | `vm_name`, `function_app_name`, `function_principal_id` |
+| `security` | Identité de l'application, ACR, Key Vault, secret, rôles RBAC | `subnet_app_id`, `deployer_ips`, `acr_push_principal_ids` | `app_identity_id`, `app_identity_client_id`, `app_identity_principal_id`, `acr_name`, `acr_login_server`, `key_vault_name`, `key_vault_uri` |
+| `monitoring` | Log Analytics, Application Insights, Action Group, test de disponibilité, 3 alertes, budget, dashboard | `alert_email`, `health_url` | `app_insights_connection_string` (sensible), `log_analytics_workspace_id` |
 
-*Captures d'écran à insérer (liste, noms de fichiers et responsables dans [`captures.md`](captures.md)) : figures 1 à 8 (pipelines verts, protection de `main`, PR bloquée, réglages de merge, publication, identifiant fédéré, CODEOWNERS).*
+**Variables et configuration.** Les valeurs non secrètes sont dans `envs/prod.tfvars` (`owner`, `location`, `app_image_tag`). Les valeurs sensibles ou propres à la personne qui applique passent par des variables d'environnement, jamais par Git : `ARM_SUBSCRIPTION_ID`, `TF_VAR_alert_email`, `TF_VAR_deployer_ips` (IP sans `/32`) et `TF_VAR_acr_push_principal_ids`. Les secrets d'exécution (clé de session) sont générés par Terraform (`random_password`) et stockés dans le Key Vault.
+
+**Remote state et verrouillage.** L'état est dans le compte de stockage `sttfstatecap90gd`, conteneur `tfstate`, clé `prod.terraform.tfstate` (`backend.tf`). Le verrouillage est automatique : Terraform pose un bail (*lease*) sur le blob pendant un `apply`. Le compte est créé à la main une seule fois (voir ci-dessous).
+
+**Initialisation manuelle (bootstrap).** Actions faites dans le portail ou en Azure CLI, hors Terraform, détaillées dans l'annexe F :
+- groupe `rg-cap90-tfstate`, compte de stockage `sttfstatecap90gd` et conteneur `tfstate` (Godwin, [`bootstrap-remote-state.md`](bootstrap-remote-state.md)) ;
+- groupe `rg-cap90-ci`, identité managée `id-cap90-github` et ses identifiants fédérés GitHub (Rayan, [`oidc-github-azure.md`](oidc-github-azure.md)) ;
+- enregistrement du fournisseur `Microsoft.App` sur l'abonnement.
+
+**Sorties racine**
+
+| Output | Description |
+|---|---|
+| `app_url` | URL publique de l'application (Load Balancer) |
+| `resource_group_name`, `vnet_name` | Groupe de ressources et VNet |
+| `vm_name`, `function_app_name` | VM de l'application et Function |
+| `storage_account_name`, `storage_account_id`, `primary_blob_endpoint` | Compte de stockage de l'application |
+| `subnet_app_id`, `subnet_data_id`, `subnet_func_id` | Sous-réseaux |
+
+### 6.8 Application des principes 12-Factor App
+
+| Facteur | Application dans le projet |
+|---|---|
+| I. Codebase | Un dépôt pour l'application (code web, Function, scripts), un pour l'infrastructure, versionnés sur GitHub |
+| II. Dependencies | `requirements.txt` à versions exactes, image `python:3.12.16-slim-trixie` figée, aucune dépendance système implicite |
+| III. Config | Variables d'environnement (`STORAGE_MODE`, `AZURE_STORAGE_ACCOUNT_NAME`, `AZURE_CLIENT_ID`, `SECRET_KEY`) ; le secret est dans le Key Vault, lu au démarrage de la VM, jamais dans le code |
+| IV. Backing services | Stockage Blob et Table vus comme des ressources attachées, désignées par le nom du compte ; mode `azurite` en local, `azure` en production, même code |
+| V. Build, release, run | Build : la CI construit l'image ; release : image taguée par SHA dans l'ACR et `app_image_tag` dans Git ; run : `docker run` par cloud-init |
+| VI. Processes | Application sans état : les données sont dans le stockage, la session est signée avec `SECRET_KEY` |
+| VII. Port binding | Gunicorn écoute sur `0.0.0.0:8000` ; le Load Balancer relaie le port 80 vers ce port |
+| VIII. Concurrency | 2 workers Gunicorn par conteneur ; montée en charge horizontale prévue par un VMSS derrière le même Load Balancer (non en place, section 4.4) ; la Function passe de 0 à 10 instances |
+| IX. Disposability | Démarrage rapide, `--restart always` et arrêt propre de Gunicorn ; après une éviction de la VM Spot, le conteneur repart tout seul avec la VM |
+| X. Dev/prod parity | `docker compose` avec Azurite en local, même image et même code ; écart assumé : pas de Key Vault ni d'identité managée en local (clé fournie par `.env`), et pas d'environnement de développement sur Azure |
+| XI. Logs | Journaux sur la sortie standard (`--access-logfile -`, sortie non bufferisée) ; la Function envoie ses traces à Application Insights ; l'envoi direct de télémétrie par le code de l'application reste à confirmer |
+| XII. Admin processes | Scripts ponctuels dans `scripts/` (chargement des médias, migration des profils, vérification des liens) lancés hors de la VM ; opérations d'administration de la VM par `az vm run-command`, sans SSH |
 
 ## 7. Sécurité, gouvernance et supervision
 
@@ -211,31 +378,128 @@ Le workflow `publish.yml` publie l'image dans l'Azure Container Registry après 
 
 *(Rayan, avec les retours de chacun)*
 
-- **Droits sur l'annuaire Entra ID.** Sur Azure for Students, le compte est propriétaire de l'abonnement mais n'a aucun droit sur l'annuaire du tenant de l'école : `az ad app create` est refusé (*Insufficient privileges*). On ne peut donc pas créer l'application et le service principal habituels pour l'OIDC. **Alternative retenue** : une identité managée user-assigned (`id-cap90-github`) avec un identifiant fédéré GitHub. C'est une ressource Azure ordinaire, qui ne demande que les droits sur l'abonnement, et elle garde le principe d'une authentification sans mot de passe.
-- **Protection de branche et dépôts privés.** Sur un compte GitHub gratuit, la protection de branche n'est pas disponible pour un dépôt privé. Les dépôts ont été rendus publics, après vérification qu'aucun secret ne figurait dans les fichiers ni dans l'historique.
-- **Actions manuelles hors Terraform** : création du remote state et du groupe `rg-cap90-tfstate` (Godwin), groupe `rg-cap90-ci` et identité `id-cap90-github` (Rayan). Elles sont documentées dans le dépôt (`bootstrap-remote-state.md`, `oidc-github-azure.md`) et isolées des groupes gérés par Terraform pour ne pas être supprimées par un `destroy`.
-- **Dépendances entre membres.** Le nom de l'ACR bloque à la fois la publication de l'image et la configuration de la VM ; la PR réseau doit être mergée avant celle du stockage. Un contrat d'interface écrit et mis à jour dès le début a limité les écarts de noms entre l'application et l'infrastructure, mais ces dépendances d'ordre restent à planifier.
-- **Contrat d'interface.** Les noms de variables d'environnement de l'application ne correspondaient pas à ceux prévus au départ (`STORAGE_ACCOUNT_NAME` devenu `AZURE_STORAGE_ACCOUNT_NAME`, ajout de `STORAGE_MODE` et `SECRET_KEY`) : le contrat a été aligné sur le code.
-- **Points de sécurité applicatifs restant à traiter** : pas de protection CSRF sur les formulaires et pas de cookie de session `Secure` ; le risque est limité (pas de mot de passe) mais à documenter.
-- **Function dans le VNet.** Choix de Flex Consumption avec un sous-réseau dédié `snet-func` (délégué à `Microsoft.App/environments`, service endpoint `Microsoft.Storage`) plutôt que d'ouvrir le pare-feu du stockage à une Function hors VNet. Sa disponibilité sur l'abonnement a été vérifiée avant par Godwin avec une Function de test. `snet-func` n'a pas de NSG.
-- **Application exposée en HTTP clair.** L'entrée publique est le port 80 du Load Balancer, redirigé vers le port 8000 de la VM, sans TLS ni redirection vers HTTPS. C'est cohérent avec le périmètre du projet, mais un déploiement réel demanderait un certificat et un point d'entrée HTTPS (ou un service frontal dédié).
-- **Règles de sortie par défaut.** Seules les règles entrantes sont restreintes par les NSG ; le trafic sortant reste ouvert (accès à l'ACR, à Internet).
-- **Éviction réelle de la VM Spot (28/11/2026).** Azure a éteint la VM faute de capacité, sans la supprimer : Godwin l'a relancée avec `az vm start` et l'application a répondu de nouveau. L'alerte de disponibilité du module `monitoring` est faite pour prévenir par e-mail dans ce cas ; la parade est la même commande.
-- **Identité de la Function séparée.** Sur la recommandation de Maroua, la Function a sa propre identité managée plutôt que celle de l'application. Pour ne pas lui donner `Blob Delegator` (réservé aux liens de partage de l'application), le module `storage` a une variable distincte `function_principal_ids` qui n'attribue que les rôles Table et Blob Data Contributor ; une identité ne doit pas figurer dans les deux listes (erreur 409).
-- **Policy de tags : `modify` plutôt que `deny`.** Un `deny` aurait refusé la création du disque système de la VM (créé sans tags par Azure) et bloqué chaque recréation. L'effet `modify` (héritage des tags du groupe de ressources) ajoute les tags au lieu de refuser, avec une identité par assignation et une remediation task pour l'existant. Les identités ont `Contributor` limité au groupe de ressources, le rôle que liste la définition de la policy.
-- **Fournisseur `Microsoft.App` non enregistré.** La Function Flex Consumption s'intègre au VNet par `snet-func`, délégué à `Microsoft.App/environments`. Sur l'abonnement, ce fournisseur n'était pas activé : la création échouait en boucle (`ServiceAssociationLink` dans le journal d'activité) et Terraform abandonnait au bout de 30 minutes. Il faut l'enregistrer une fois (`az provider register --namespace Microsoft.App --wait`) ; c'est un réglage d'abonnement, documenté comme prérequis dans [`bootstrap-remote-state.md`](bootstrap-remote-state.md).
-- **Paramètre `AzureWebJobsStorage` ajouté par le provider.** À la création, la ressource Terraform Flex Consumption ajoute d'elle-même un paramètre `AzureWebJobsStorage` avec une chaîne à clé vide (`AccountKey=;`). Le runtime le lit avant nos paramètres d'identité (`AzureWebJobsStorage__*`) et le host plante (erreur 500 au déclenchement). Contournement : Godwin l'a supprimé à la main, et le workflow de déploiement de la Function le supprime avant chaque déploiement s'il est présent (PR #10 de l'application), pour tenir après un `destroy` et un redéploiement. C'est une limite connue du provider, qu'on traite par un filet de sécurité plutôt que par un correctif propre. Côté Terraform, un `ignore_changes` ciblé sur `app_settings["AzureWebJobsStorage"]` (PR #38) empêche Terraform de le remettre lors d'un `apply` ultérieur, mais il ne couvre pas la création : après un `destroy` suivi d'un redéploiement, le paramètre réapparaît une fois et c'est le workflow de déploiement qui le supprime. Les deux mécanismes sont complémentaires.
-- **Apply de la Policy de tags par la bonne personne.** Le `plan` de la policy, lancé par Maroua avec `-refresh=false` (son compte n'a pas les droits de lecture sur les données du Key Vault et du stockage), montrait aussi des changements sur les règles IP et sur le rôle `kv_deployer`, dus à l'identité et à l'IP utilisées. L'`apply` doit donc être fait par la personne dont l'IP figure dans `deployer_ips` (Godwin), avec `-var-file=envs/prod.tfvars`, après vérification que le plan ne montre que les 9 ajouts de la policy (3 assignations, 3 rôles, 3 remédiations), sinon avec `-target`.
-- **IP du déployeur qui change.** Le Key Vault et le stockage n'acceptent que les sous-réseaux de l'application et les IP de `deployer_ips`. Une IP domestique change : le `plan` échoue alors en `ForbiddenByFirewall` tant que la nouvelle IP n'est pas ajoutée par Azure CLI (plan de gestion, non bloqué par ces pare-feux). Avec une CI ou une machine à IP fixe, le problème disparaîtrait.
-- **Plan avec la mauvaise valeur de `owner`.** Un `plan` lancé sans `-var-file=envs/prod.tfvars` proposait 10 modifications (tag `owner` changé partout) ; avec le fichier de variables, aucune modification inattendue. Le `plan` doit toujours utiliser ce fichier.
-- **Quota de l'abonnement et VM Spot.** Le quota de calcul à 0 sur la famille de VM choisie n'était visible qu'à l'`apply`. Avec une VM Spot, Azure peut éteindre la VM s'il manque de capacité : l'application est alors indisponible jusqu'à son redémarrage, ce qui est acceptable pour ce projet mais pas pour une production. Une VM à la demande ou un VMSS avec plusieurs instances serait préférable avec un quota normal.
-- **Validation réelle.** Les vérifications faites en CI et en local (`terraform validate`, `tflint`, tests) ne remplacent pas un `apply` : la création des tables par l'API ARM et les liens de partage 24 h en User Delegation SAS ne seront confirmés qu'une fois l'infrastructure déployée.
+### 9.1 Ce qui n'a pas été réalisé
+
+- **Mise à l'échelle automatique de l'application** : une seule VM, pas de VMSS (voir section 4.4).
+- **HTTPS** : l'entrée publique est en HTTP sur le port 80, sans certificat ni redirection.
+- **Private endpoint pour les tables, le Key Vault et l'ACR** : seul le blob a un private endpoint (les tables passent par le service endpoint, le Key Vault par un service endpoint, l'ACR Basic n'a pas de réseau privé).
+- **`terraform plan` et `apply` dans la CI** : ils sont lancés à la main (section 6.5).
+- **Rappels par e-mail** : la Function journalise les rappels ; le canal e-mail est prévu pour une version suivante.
+- **Télémétrie applicative** : l'application ne lit pas encore la chaîne de connexion Application Insights ni `KEY_VAULT_URL` ; la réception de requêtes dans Application Insights reste à confirmer.
+- **Alerte précise sur les erreurs 5xx** : l'alerte utilise `requests/failed`, qui compte aussi les codes 4xx ; une requête KQL serait plus fine.
+- **Protection CSRF et cookie de session `Secure`** : non traités dans l'application ; le risque est limité (pas de mot de passe).
+- **Alternatives non testées** : App Service, Container Apps et AKS n'ont été étudiés que sur le papier (section 4.5).
+
+### 9.2 Faiblesses connues
+
+- **Disponibilité** : une seule VM en Spot, qui peut être évincée (arrivé les 28/11 et 02/12) ; l'application est alors indisponible jusqu'à `az vm start`. La VM est aussi arrêtée volontairement entre les séances de travail pour limiter le coût : l'application n'est en ligne que pendant les tests et les démonstrations.
+- **HTTP clair** : pas de chiffrement du trafic entre l'utilisateur et le Load Balancer.
+- **État Terraform** : la valeur de `SECRET_KEY` y est enregistrée ; il doit rester privé (compte de stockage privé et chiffré). La chaîne de connexion Application Insights y est aussi.
+- **Key Vault** : la protection contre la purge est désactivée pour permettre un `destroy` puis un redéploiement.
+- **Clés d'accès du stockage** : l'accès par clé reste activé côté compte (nécessaire à certaines lectures du provider), alors que l'application et la Function utilisent leur identité ; le stockage d'exécution de la Function n'a pas de règles réseau.
+- **Règles de sortie** : seules les règles entrantes sont restreintes par les NSG ; le trafic sortant reste ouvert.
+- **Un seul environnement et une seule région** : pas d'environnement de développement sur Azure.
+- **`apply` depuis un poste** : il dépend de l'IP de la personne qui applique (pare-feux du Key Vault et du stockage) et de ses droits sur l'abonnement.
+- **Rôles élevés** : les droits des membres sur l'abonnement (Owner, Contributor, administrateur RBAC) sont plus larges que ceux des identités applicatives.
+
+### 9.3 Difficultés rencontrées
+
+| Difficulté | Cause | Solution apportée |
+|---|---|---|
+| Création d'une application Entra ID refusée (`Insufficient privileges`) | Sur Azure for Students, le compte est propriétaire de l'abonnement mais n'a aucun droit sur l'annuaire du tenant de l'école | Identité managée user-assigned `id-cap90-github` avec identifiant fédéré GitHub : ressource Azure ordinaire, toujours sans mot de passe |
+| Protection de branche indisponible | Non disponible en dépôt privé sur un compte GitHub gratuit | Dépôts rendus publics, après vérification qu'aucun secret n'était présent (fichiers et historique) |
+| Dépendances d'ordre entre membres | Le nom de l'ACR bloquait la publication de l'image et la VM ; le réseau devait précéder le stockage | Contrat d'interface écrit dès le début et mis à jour à chaque décision ; ordre de merge planifié |
+| Écarts de noms entre l'application et l'infrastructure | Noms de variables d'environnement différents de ceux prévus (`STORAGE_ACCOUNT_NAME`, `STORAGE_MODE`, `SECRET_KEY`) | Contrat aligné sur le code de l'application |
+| Création de la VM impossible | Quota de 0 vCPU sur la famille `Falsv7`, demande d'augmentation refusée, autres tailles sans quota ou bloquées | VM Spot de même taille, sur le quota *low-priority* |
+| Éviction de la VM Spot | Azure peut éteindre une VM Spot faute de capacité | `eviction_policy = Deallocate` (VM éteinte, pas supprimée), relance par `az vm start`, alerte de disponibilité par e-mail |
+| Échec de la connexion OIDC (`AADSTS700213`) | GitHub envoie un sujet « immuable » avec les identifiants numériques du propriétaire et du dépôt | Second identifiant fédéré avec ce sujet, plus sûr que le nom seul |
+| Création de la Function bloquée au bout de 30 minutes | Fournisseur `Microsoft.App` non enregistré sur l'abonnement (`ServiceAssociationLink`) | Enregistrement du fournisseur, documenté comme prérequis |
+| Host de la Function qui ne démarre pas (erreur 500) | Le provider Terraform ajoute un `AzureWebJobsStorage` à clé vide qui passe avant les paramètres d'identité | Suppression à la main, `ignore_changes` ciblé dans Terraform, et nettoyage dans le workflow de déploiement |
+| Function bloquée vers le stockage | Le NSG de `snet-data` n'autorisait que `snet-app` | Règle `Allow-HTTPS-From-Func` ajoutée à la suite de la relecture |
+| `plan` en erreur 403 (`ForbiddenByFirewall`) | Les pare-feux du Key Vault et du stockage n'acceptent que les sous-réseaux et les IP déclarées ; l'IP du déployeur change | Ajout de la nouvelle IP par Azure CLI (plan de gestion) puis relance du `plan` |
+| 10 modifications inattendues dans un `plan` | `plan` lancé sans `-var-file` : le tag `owner` changeait partout | `plan` toujours lancé avec `-var-file=envs/prod.tfvars` |
+| Policy de tags : `deny` contre `modify` | Le disque système de la VM est créé sans tags par Azure : un `deny` bloquerait chaque recréation | Effet `modify` (héritage des tags du groupe de ressources) avec une identité par assignation et une remédiation |
+| Lecture du secret échouant juste après un `apply` | Les rôles RBAC mettent parfois plusieurs minutes à se propager | Réessais toutes les 15 secondes dans le script de démarrage, arrêt en erreur plutôt qu'application avec une clé vide |
+| Apply de la policy risquant de modifier les pare-feux | Un `plan` fait depuis un autre poste montrait des changements sur les règles IP et le rôle du déployeur | `apply` fait par la personne dont l'IP figure dans `deployer_ips`, après vérification que le plan ne montre que les 9 ajouts |
+
+### 9.4 Améliorations possibles
+
+Avec plus de temps ou un abonnement complet :
+
+- **Entrée HTTPS** avec Application Gateway et pare-feu applicatif (WAF) ou Front Door, et redirection HTTP vers HTTPS.
+- **VMSS avec autoscale** (ou Container Apps) sur un quota non limité, derrière le même Load Balancer, avec le même démarrage.
+- **CD complet** : `terraform plan` et `apply` dans la CI avec une identité OIDC aux droits ciblés et une approbation manuelle, plus des environnements de développement et de production.
+- **Réseau privé de bout en bout** : private endpoints pour les tables, le Key Vault et l'ACR (niveau Premium), accès par clé du stockage désactivé.
+- **Supervision plus fine** : télémétrie envoyée par le code de l'application, alerte KQL sur les erreurs 5xx, tableaux de bord enrichis.
+- **Multi-région** et rotation automatique du secret applicatif.
+- **Réduction des coûts** : remplacer la NAT Gateway par une règle de sortie du Load Balancer.
+
+### 9.5 Enseignements
+
+*(Une courte contribution de chaque membre, à relire par son auteur.)*
+
+- **Rayan :** écrire le contrat d'interface avant le code évite la plupart des écarts entre membres ; vérifier l'état réel d'Azure et pas seulement le code (quota, fournisseurs, sujets OIDC) fait gagner du temps ; protéger `main` et écrire les remarques de relecture dans les reviews rend le travail traçable.
+- **Godwin :** *(à compléter)*
+- **Maroua :** *(à compléter)*
+- **Hafsatou :** *(à compléter)*
 
 ## 10. Annexes
 
 *(Rayan)*
 
-### A. Actions manuelles réalisées sur Azure
+### A. Liens
+
+| Élément | Lien |
+|---|---|
+| Dépôt application | https://github.com/FOGUERAYAN/PROJET-Cloud_Computing_Group17 |
+| Dépôt infrastructure | https://github.com/FOGUERAYAN/PROJET_Cloud_Computing_Group17_Infrastructure |
+| URL de l'application (VM démarrée) | http://cap90-prod-frc.francecentral.cloudapp.azure.com |
+| Schémas draw.io | [`diagrams/`](diagrams/) |
+| Contrat d'interface | README du dépôt infrastructure |
+| Captures d'écran | [`captures/`](captures/) et [`captures.md`](captures.md) |
+
+### B. Prérequis
+
+- Abonnement Azure (Azure for Students), droit Owner sur l'abonnement pour les attributions de rôles et la policy.
+- Azure CLI, Terraform 1.9.8 (version de la CI, `>= 1.6` exigée), Docker, Git, GitHub CLI.
+- Compte GitHub propriétaire des deux dépôts ; fournisseur `Microsoft.App` enregistré sur l'abonnement.
+
+### C. Déploiement depuis zéro
+
+1. Cloner les deux dépôts et se connecter : `az login`, puis `export ARM_SUBSCRIPTION_ID=$(az account show --query id -o tsv)`.
+2. Enregistrer le fournisseur : `az provider register --namespace Microsoft.App --wait`.
+3. Créer le stockage du remote state (`rg-cap90-tfstate`, `sttfstatecap90gd`, conteneur `tfstate`) : voir [`bootstrap-remote-state.md`](bootstrap-remote-state.md).
+4. Créer l'identité de CI `id-cap90-github` (groupe `rg-cap90-ci`) avec ses deux identifiants fédérés : voir [`oidc-github-azure.md`](oidc-github-azure.md). Noter son `principalId` et son `clientId`.
+5. Dans le dépôt application, définir les secrets `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID` et les variables `ACR_NAME` et `FUNCTION_APP_NAME`.
+6. Exporter les variables hors Git : `TF_VAR_alert_email`, `TF_VAR_deployer_ips='["<IP sans /32>"]'`, `TF_VAR_acr_push_principal_ids='["<principalId>"]'`.
+7. Dans `PROJET_Cloud_Computing_Group17_Infrastructure` : `terraform init`, puis `terraform apply -var-file=envs/prod.tfvars -target=module.security` pour créer d'abord l'ACR, l'identité et le Key Vault.
+8. Publier l'image : lancer le workflow `publish` (ou laisser la CI le faire après un merge) et noter le SHA de l'image dans l'ACR.
+9. Renseigner ce SHA dans `app_image_tag` de `envs/prod.tfvars`, puis `terraform plan -var-file=envs/prod.tfvars` (vérifier qu'il n'y a ni destruction ni modification inattendue) et `terraform apply -var-file=envs/prod.tfvars`.
+10. Déployer le code de la Function : workflow `deploy-function` (après la CI) ; vérifier que `taches_nocturnes` est enregistrée.
+11. Vérifier l'application avec la sortie `app_url` (`/health` doit répondre 200).
+
+Le déploiement complet depuis zéro suivant ces étapes n'a pas été rejoué de bout en bout : les étapes ont été faites une par une et vérifiées au fil du projet.
+
+### D. Destruction de l'infrastructure
+
+```
+terraform destroy -var-file=envs/prod.tfvars
+```
+
+Ensuite, supprimer à la main ce qui est hors Terraform : `az group delete --name rg-cap90-ci` (identité de CI) et, en fin de projet seulement, `az group delete --name rg-cap90-tfstate` (état distant). Le Key Vault est purgé à la destruction par le comportement par défaut du provider ; la protection contre la purge est désactivée.
+
+### E. Liste de vérification avant le rendu
+
+- ☑ Dépôt application et dépôt infrastructure publics (accessibles au professeur), README complets
+- ☑ Pipelines avec au moins une exécution réussie (CI, publication, déploiement de la Function)
+- ☑ Branches `main` protégées
+- ☑ Aucun secret dans le code ni dans l'historique (analyse `gitleaks` à chaque PR)
+- ☑ Tags obligatoires présents (policy appliquée), alertes configurées
+- ☑ Rapport dans `docs/` (Markdown)
+- ☐ Application accessible via son URL publique : la VM est arrêtée entre les séances, à redémarrer pour la démonstration
+- ☐ Redéploiement complet testé depuis zéro avec les README : non rejoué de bout en bout
+
+### F. Actions manuelles réalisées sur Azure
 
 | Date | Action | Auteur | Détail |
 |---|---|---|---|
@@ -248,7 +512,7 @@ Le workflow `publish.yml` publie l'image dans l'Azure Container Registry après 
 | 02/12/2026 | Enregistrement du fournisseur `Microsoft.App` sur l'abonnement, `apply` de la Function Flex (10 ressources), suppression à la main du paramètre `AzureWebJobsStorage` ajouté par le provider, déclenchement manuel du minuteur (202, traces dans Application Insights : « Purge : rien à purger », « Rappels : 0 utilisateur(s) concerné(s) », exécution réussie en environ 1,2 s) | Godwin | PR #34 et #36 |
 | 02/12/2026 | Déploiement du code de la Function par la CI (OIDC, rôle `Website Contributor` de `id-cap90-github`), puis ajout dans le workflow d'une étape qui supprime `AzureWebJobsStorage` s'il est présent | Rayan | PR #9 et #10 de l'application |
 
-### B. Usage d'assistants d'intelligence artificielle
+### G. Usage d'assistants d'intelligence artificielle
 
 **Outils.** Claude Code (Anthropic), utilisé en ligne de commande dans les dépôts de l'équipe. Aucun secret, clé ni identifiant d'abonnement n'a été saisi dans les échanges ; les valeurs sensibles passent par des variables d'environnement ou des secrets GitHub.
 
