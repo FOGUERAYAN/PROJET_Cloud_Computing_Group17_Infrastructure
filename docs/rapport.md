@@ -364,7 +364,21 @@ Les retours de relecture sont écrits dans la review de la PR, avec des remarque
 
 *Figure 8 – fichier `CODEOWNERS` : le propriétaire du dépôt doit approuver chaque Pull Request.*
 
-*Figures 3, 4 et 5 (règles de protection de `main`, PR bloquée, réglages de merge) : captures à ajouter, voir [`captures.md`](captures.md).*
+![Règles de protection de main : PR, approbation, code owner, branche à jour](captures/03a-protection-main.png)
+
+![Règles de protection de main : checks obligatoires](captures/03b-protection-checks.png)
+
+![Règles de protection de main : force push et suppression interdits](captures/03c-protection-force-push.png)
+
+*Figure 3 – règles de protection de `main` (dépôt application) : Pull Request obligatoire, 1 approbation, review des code owners, approbations invalidées par un nouveau commit, checks `lint-test`, `docker-build` et `gitleaks` obligatoires, branche à jour, force push et suppression interdits.*
+
+![PR bloquée en attente d'approbation](captures/04-pr-bloquee.png)
+
+*Figure 4 – PR bloquée : les checks sont verts mais « Approval required », une approbation est encore nécessaire avant le merge.*
+
+![Réglages de merge : squash seul et suppression automatique des branches](captures/05-reglages-merge.png)
+
+*Figure 5 – réglages de merge : seul « Allow squash merging » est activé, et les branches sont supprimées automatiquement après merge.*
 
 ### 6.3 Conventions de commit
 
