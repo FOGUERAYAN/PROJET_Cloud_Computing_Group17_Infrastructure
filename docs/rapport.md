@@ -93,6 +93,16 @@ Volontairement exclu :
 
 L'ACR est dans le module `security` (et non `compute`). Il n'y a pas de Queue Storage : les messages asynchrones n'étaient pas nécessaires, la Function est déclenchée par un minuteur.
 
+![Ressources du groupe rg-cap90-prod-frc (1/4)](captures/11-groupe-ressources.png)
+
+![Ressources du groupe rg-cap90-prod-frc (2/4)](captures/11b-groupe-ressources.png)
+
+![Ressources du groupe rg-cap90-prod-frc (3/4)](captures/11c-groupe-ressources.png)
+
+![Ressources du groupe rg-cap90-prod-frc (4/4)](captures/11d-groupe-ressources.png)
+
+*Figure 11 – ressources déployées par Terraform dans le groupe `rg-cap90-prod-frc` (portail Azure, en quatre parties).*
+
 ### 2.3 Fonctionnement général
 
 Un utilisateur ouvre l'application par son nom DNS public. La requête HTTP arrive sur le Load Balancer (port 80), qui la transmet au port 8000 de la VM si la sonde `/health` la voit saine. Le conteneur Cap90 répond et, pour les données, obtient un jeton avec son identité managée : il lit et écrit les blobs (coffre-fort, photos) par le private endpoint du stockage et les tables (profils, démarches, annonces, heures) par le service endpoint, sans clé ni mot de passe. La clé de signature des sessions (`SECRET_KEY`) a été lue une seule fois dans le Key Vault au démarrage de la VM et reste en mémoire.
@@ -206,6 +216,18 @@ L'accès au stockage combine plusieurs mesures :
 | Application web | VM Linux Standard F1als v7 en Spot (Ubuntu 24.04) | IaaS | Fait tourner le conteneur Cap90 (Flask + Gunicorn, port 8000), derrière le Load Balancer |
 | Traitement asynchrone | Azure Function, plan Flex Consumption (FC1), Python 3.12 | Serverless | Minuteur nocturne : purge des annonces expirées et rappels aux utilisateurs |
 
+![VM vm-cap90-prod-frc en cours d'exécution, sans IP publique](captures/14-vm.png)
+
+![VM Spot : éviction Deallocate](captures/14b-vm-spot.png)
+
+*Figure 14 – VM `vm-cap90-prod-frc` : en cours d'exécution, sans IP publique sur la carte réseau principale (la seule adresse associée est celle de la passerelle NAT, pour la sortie), puis réglages Spot avec la politique d'éviction `Deallocate`.*
+
+![Function func-cap90-prod-frc en exécution](captures/15-function.png)
+
+![Fonction taches_nocturnes activée](captures/15b-function-taches.png)
+
+*Figure 15 – Function `func-cap90-prod-frc` (plan Flex Consumption, en exécution) et fonction `taches_nocturnes` (minuteur, activée).*
+
 ### 4.2 Justification du modèle de calcul
 
 Pour l'application web, on voulait garder la main sur la façon dont elle démarre : récupérer l'image dans notre ACR, lire le secret dans le Key Vault, et tout ça avec l'identité managée, sans aucun mot de passe. Une VM nous donne ce contrôle complet. Elle se place aussi naturellement dans notre VNet, derrière le Load Balancer et le NSG du subnet app, ce qui correspond exactement aux exigences réseau du sujet. Enfin, pour une application qui doit répondre en permanence, une seule petite VM reste l'option la moins chère.
@@ -283,6 +305,12 @@ Azure réserve 5 adresses par subnet : un /24 donne donc 251 adresses utilisable
 | nsg-data | 110 | Allow-HTTPS-From-Func | In | snet-func | snet-data | 443 | Allow | Function vers le blob (private endpoint) |
 | nsg-data | 4000 | Deny-VNet-Inbound | In | VirtualNetwork | * | * | Deny | Isole snet-data du reste du VNet |
 
+![Règles du NSG nsg-app](captures/13-nsg.png)
+
+![Règles du NSG nsg-data](captures/13b-nsg-data.png)
+
+*Figure 13 – règles entrantes de `nsg-app` (port 8000 depuis Internet) et de `nsg-data` (443 depuis `snet-app` et `snet-func`, puis `Deny-VNet-Inbound`).*
+
 ### 5.4 Point d'entrée public
 
 | Élément du Load Balancer | Configuration |
@@ -292,6 +320,20 @@ Azure réserve 5 adresses par subnet : un /24 donne donc 251 adresses utilisable
 | Backend pool | `bepool-app` : carte réseau de la VM dans snet-app |
 | Sonde de santé | `probe-health` : HTTP GET /health sur le port 8000, toutes les 15 s |
 | Règle de répartition | `rule-http-80` : TCP 80 vers 8000, SNAT sortant désactivé (la sortie passe par la NAT) |
+
+![Règle, pool et sonde du Load Balancer](captures/12-load-balancer.png)
+
+![Intégrité du backend du Load Balancer](captures/12b-load-balancer-sante.png)
+
+*Figure 12 – Load Balancer : règle `rule-http-80` (TCP 80 vers 8000), pool `bepool-app`, sonde `probe-health`, et état d'intégrité « 100 % des instances sont saines ».*
+
+![Cap90 en ligne derrière le Load Balancer](captures/09-app-azure.png)
+
+*Figure 9 – Cap90 en ligne sur l'URL publique du Load Balancer. Le navigateur signale « Non sécurisé » : l'entrée est en HTTP clair, limite assumée en section 9.*
+
+![Réponse de la sonde de santé /health](captures/10-health.png)
+
+*Figure 10 – réponse de la sonde de santé `GET /health`.*
 
 ### 5.5 Flux de communication utilisateur → données
 
