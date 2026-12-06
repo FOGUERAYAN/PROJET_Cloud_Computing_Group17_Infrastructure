@@ -443,7 +443,9 @@ Deux pièges d'OIDC ont été rencontrés : le refus de créer une application E
 
 *Figure 6 – publication réussie de l'image dans l'ACR (workflow lancé à la main, tag = SHA du commit).*
 
-*Figure 7 (identifiants fédérés dans le portail Azure) : capture à ajouter, voir [`captures.md`](captures.md).*
+![Identifiants fédérés de id-cap90-github dans le portail Azure](captures/07-identifiant-federe.png)
+
+*Figure 7 – identifiants fédérés de l'identité managée `id-cap90-github` : `github-main` (sujet classique) et `github-main-immuable` (sujet immuable envoyé par GitHub).*
 
 ### 6.7 Organisation de l'Infrastructure as Code
 

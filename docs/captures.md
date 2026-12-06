@@ -19,7 +19,7 @@ Statut : ☐ à faire, ☑ fait.
 | 4 | `04-pr-bloquee.png` | Une PR ouverte non approuvée | Le bloc « Merging is blocked » (review et checks requis) | PR bloquée tant que la review n'est pas faite | ☑ |
 | 5 | `05-reglages-merge.png` | Settings > General > Pull Requests | Seul « Allow squash merging » coché, suppression automatique des branches | Merge en squash uniquement | ☑ |
 | 6 | `06-publish-vert.png` | Actions, « Publication de l'image » | Le run réussi du 28/11, tous les steps verts | Publication de l'image dans l'ACR par OIDC | ☑ |
-| 7 | `07-identifiant-federe.png` | Portail Azure, `id-cap90-github`, Federated credentials | `github-main` et `github-main-immuable`, sujets partiellement floutés | Identifiants fédérés GitHub vers Azure | ☐ |
+| 7 | `07-identifiant-federe.png` | Portail Azure, `id-cap90-github`, Federated credentials | `github-main` et `github-main-immuable`, sujets partiellement floutés | Identifiants fédérés GitHub vers Azure | ☑ |
 | 8 | `08-codeowners.png` | GitHub, `.github/CODEOWNERS` | Le fichier `* @FOGUERAYAN` | Propriétaire du code | ☑ |
 
 ## Sections 4 et 5 : calcul et réseau (Godwin)
