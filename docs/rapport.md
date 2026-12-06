@@ -1,8 +1,24 @@
-# Cap90 – Rapport de rendu
+<p align="left"><img src="images/logo-junia.png" alt="JUNIA, Grande école d'ingénieurs" width="280"></p>
 
-Projet Cloud Computing, JUNIA ISEN, équipe 17. Rendu : 7 décembre 2026.
+# Rapport de rendu – Projet Cloud Computing : Cap90
 
-> Numérotation identique au modèle de rapport Word. Sections 1 et 3 (Hafsatou) et 7 et 8 (Maroua) transposées depuis le Word du 5 décembre 2026 ; les captures d'écran restent à ajouter (voir [`captures.md`](captures.md)).
+**Déploiement d'une application sur Microsoft Azure avec Terraform et GitHub Actions**
+
+| Membre | Rôle | Sections rédigées |
+|---|---|---|
+| Godwin Walter DOSSA | P1 : Réseau & calcul | 4, 5 |
+| Maroua HIMMICH | P2 : Sécurité, gouvernance, supervision | 7, 8 |
+| Amadou DOUSSA HAFSATOU | P3 : Application & stockage | 1, 3 |
+| Rayan Junior FOGUE | P4 : Git, CI/CD & rapport | 2, 6, 9, 10 |
+
+| Information | Valeur |
+|---|---|
+| Cours | Cloud Computing, JUNIA ISEN |
+| Équipe | Équipe 17 |
+| Dépôt application | https://github.com/FOGUERAYAN/PROJET-Cloud_Computing_Group17 |
+| Dépôt infrastructure | https://github.com/FOGUERAYAN/PROJET_Cloud_Computing_Group17_Infrastructure |
+| URL publique de l'application | http://cap90-prod-frc.francecentral.cloudapp.azure.com (la VM n'est démarrée que pour les démonstrations) |
+| Date de rendu | 7 décembre 2026 |
 
 ## 1. Contexte et objectifs
 
@@ -580,7 +596,6 @@ La VM utilise une offre Spot et peut être évincée ou recréée lors des opér
 
 **Identités des Azure Policies.** Chaque assignation de stratégie Azure utilisant l'effet Modify dispose d'une identité managée de type system-assigned. Chaque identité reçoit le rôle RBAC Contributor au niveau du groupe de ressources afin de pouvoir appliquer les modifications de tags sur les ressources concernées.
 
-*Figure 7.1 – Identités managées utilisées par l'application et l'Azure Function. (capture à ajouter, voir [`captures.md`](captures.md))*
 
 ### 7.2 Attributions RBAC
 
@@ -654,7 +669,6 @@ Trois tags sont utilisés pour identifier les ressources et faciliter leur suivi
 
 Les trois tags sont définis de manière centralisée dans le fichier racine Terraform (`local.tags`), à partir des variables `owner`, `project` et `environment`. Ils sont ensuite transmis à chaque module à l'aide du paramètre `tags`. Les ressources gérées par Terraform reçoivent ainsi une nomenclature cohérente, sans duplication de la définition des tags. Une stratégie Azure Policy complète ce dispositif pour les ressources créées hors Terraform.
 
-*Figure 7.4 – Tags de gouvernance appliqués au groupe de ressources Azure. (capture à ajouter)*
 
 ### 7.5 Stratégies Azure Policy
 
