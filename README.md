@@ -28,7 +28,7 @@ Infrastructure as Code du projet Cloud Computing (JUNIA ISEN, équipe 17). Elle 
 │   ├── storage/                  # Blob, Table, cycle de vie
 │   ├── security/                 # Managed Identity, Key Vault, RBAC, Policy
 │   └── monitoring/               # Log Analytics, App Insights, alertes, dashboard
-├── envs/                         # prod.tfvars (configuration prod, sans secret)
+├── envs/                         # prod.tfvars (configuration prod, sans secret) ; prod/README.md (exemples d'appel des modules)
 ├── docs/                         # rapport et schémas draw.io
 ├── .tflint.hcl
 └── CONTRIBUTING.md
@@ -55,7 +55,7 @@ Noms partagés entre l'application et l'infrastructure. **On ne les modifie pas 
 | Sous-réseau data | `snet-data` `10.0.2.0/24` | Godwin |
 | Sous-réseau Function | `snet-func` `10.0.3.0/24`, délégué à `Microsoft.App/environments` (Function Flex Consumption intégrée au VNet), service endpoint `Microsoft.Storage`, pas de NSG ; sortie `subnet_func_id` | Godwin |
 | Service endpoint | `Microsoft.Storage` sur `snet-app`, `snet-data` et `snet-func`, `Microsoft.KeyVault` sur `snet-app` ; network policies activées sur `snet-data` (PR réseau de Godwin, à merger **avant** celle du stockage) | Godwin |
-| Private endpoints | `blob` et `table` du compte de stockage, dans `snet-data`, avec les zones DNS privées `privatelink.blob.core.windows.net` et `privatelink.table.core.windows.net` ; le NSG de `snet-data` protège les deux | Hafsatou / Godwin |
+| Private endpoint | `blob` dans `snet-data`, zone `privatelink.blob.core.windows.net` ; tables par le service endpoint `Microsoft.Storage` des sous-réseaux (pas de private endpoint `table`) ; le NSG de `snet-data` protège le private endpoint | Hafsatou / Godwin |
 | Compte de stockage | `stcap90prodfrc` (`st` + `name_prefix` + `frc`, avec `name_prefix = "cap90prod"`), réplication ZRS (disponibilité vérifiée en `francecentral` sur l'abonnement) | Hafsatou |
 | Conteneurs Blob | `coffre`, `annonces-photos`, `medias-lille` | Hafsatou |
 | Tables | `profils`, `etapes`, `annonces`, `heures` | Hafsatou |
@@ -104,7 +104,7 @@ Le câblage du module `storage` dans le `main.tf` racine est fait par Hafsatou, 
 
 ### Function (module `compute`, `function.tf`, PR #34)
 
-- `func-cap90-prod-frc` : plan Flex Consumption (`asp-cap90-prod-frc-func`, FC1), Python 3.12, 2048 Mo, 40 instances maximum, HTTPS seulement, intégrée au VNet par `snet-func`. Minuteur quotidien à 03:00 UTC (code du dossier `function/` de l'application, déployé par la CI : workflow `deploy-function.yml`).
+- `func-cap90-prod-frc` : plan Flex Consumption (`asp-cap90-prod-frc-func`, FC1), Python 3.12, 2048 Mo, 10 instances maximum, HTTPS seulement, intégrée au VNet par `snet-func`. Minuteur quotidien à 03:00 UTC (code du dossier `function/` de l'application, déployé par la CI : workflow `deploy-function.yml`).
 - Identité **séparée** `id-cap90-prod-frc-func` (user-assigned). Son stockage d'exécution `stcap90prodfrcfn` (conteneur `app-package`, paquet déployé et verrous du minuteur) est accédé sans clé : `AzureWebJobsStorage__credential = managedidentity`, rôle `Storage Blob Data Owner`.
 - Variables de la Function : `STORAGE_MODE=azure`, `AZURE_STORAGE_ACCOUNT_NAME`, `AZURE_CLIENT_ID` (client_id de l'identité de la Function), `AzureWebJobsStorage__accountName`, `__credential` et `__clientId` ; chaîne Application Insights par `site_config`.
 - Rôles sur le stockage de l'application : `function_principal_ids` du module `storage` (`Blob Data Contributor` et `Table Data Contributor`, sans `Blob Delegator`). Rôle `Website Contributor` pour `id-cap90-github` sur la Function (`function_deployer_principal_ids`, alimentée par `acr_push_principal_ids`) pour le déploiement OIDC.
@@ -122,7 +122,7 @@ Le module `storage` a deux variables : `principal_ids` (application : `Blob Data
 
 - `STORAGE_MODE` vaut `memoire` (défaut), `azurite` ou `azure`. En production : `azure`, avec `DefaultAzureCredential` (identité managée).
 - Rôles de l'identité sur le compte de stockage : `Storage Blob Data Contributor`, `Storage Table Data Contributor` et `Storage Blob Delegator` (liens de partage de 24 h en User Delegation SAS).
-- Le compte de stockage refuse tout accès par défaut (`default_action = Deny`) : l'application y accède par les private endpoints de `snet-data` (et le service endpoint sur les sous-réseaux), le déployeur par `deployer_ips`.
+- Le compte de stockage refuse tout accès par défaut (`default_action = Deny`) : l'application y accède par le private endpoint blob de `snet-data` et par le service endpoint pour les tables, le déployeur par `deployer_ips`.
 
 ## CI
 
