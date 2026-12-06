@@ -13,14 +13,14 @@ Statut : ☐ à faire, ☑ fait.
 
 | Fig. | Fichier | Où | À montrer | Légende | Statut |
 |---|---|---|---|---|---|
-| 1 | `01-ci-app-verte.png` | GitHub, dépôt application, Actions | Un run « CI Application » vert, avec `lint-test`, `docker-build`, `gitleaks` | CI de l'application : lint, tests, build Docker et recherche de secrets | ☐ |
-| 2 | `02-ci-infra-verte.png` | GitHub, dépôt infrastructure, Actions | Un run « CI Infrastructure » vert (`terraform`, `gitleaks`) | CI de l'infrastructure : fmt, validate, tflint | ☐ |
-| 3 | `03-protection-main.png` | Settings > Branches (ou Rules) | PR requise, 1 approbation, review des code owners, checks requis, pas de force push | Protection de la branche `main` | ☐ |
-| 4 | `04-pr-bloquee.png` | Une PR ouverte non approuvée | Le bloc « Merging is blocked » (review et checks requis) | PR bloquée tant que la review n'est pas faite | ☐ |
-| 5 | `05-reglages-merge.png` | Settings > General > Pull Requests | Seul « Allow squash merging » coché, suppression automatique des branches | Merge en squash uniquement | ☐ |
-| 6 | `06-publish-vert.png` | Actions, « Publication de l'image » | Le run réussi du 28/11, tous les steps verts | Publication de l'image dans l'ACR par OIDC | ☐ |
-| 7 | `07-identifiant-federe.png` | Portail Azure, `id-cap90-github`, Federated credentials | `github-main` et `github-main-immuable`, sujets partiellement floutés | Identifiants fédérés GitHub vers Azure | ☐ |
-| 8 | `08-codeowners.png` | GitHub, `.github/CODEOWNERS` | Le fichier `* @FOGUERAYAN` | Propriétaire du code | ☐ |
+| 1 | `01-ci-app-verte.png` | GitHub, dépôt application, Actions | Un run « CI Application » vert, avec `lint-test`, `docker-build`, `gitleaks` | CI de l'application : lint, tests, build Docker et recherche de secrets | ☑ |
+| 2 | `02-ci-infra-verte.png` | GitHub, dépôt infrastructure, Actions | Un run « CI Infrastructure » vert (`terraform`, `gitleaks`) | CI de l'infrastructure : fmt, validate, tflint | ☑ |
+| 3 | `03a-protection-main.png`, `03b-protection-checks.png`, `03c-protection-force-push.png` | Settings > Branches (ou Rules) | PR requise, 1 approbation, review des code owners, checks requis, pas de force push | Protection de la branche `main` | ☑ |
+| 4 | `04-pr-bloquee.png` | Une PR ouverte non approuvée | Le bloc « Merging is blocked » (review et checks requis) | PR bloquée tant que la review n'est pas faite | ☑ |
+| 5 | `05-reglages-merge.png` | Settings > General > Pull Requests | Seul « Allow squash merging » coché, suppression automatique des branches | Merge en squash uniquement | ☑ |
+| 6 | `06-publish-vert.png` | Actions, « Publication de l'image » | Le run réussi du 28/11, tous les steps verts | Publication de l'image dans l'ACR par OIDC | ☑ |
+| 7 | `07-identifiant-federe.png` | Portail Azure, `id-cap90-github`, Federated credentials | `github-main` et `github-main-immuable`, sujets partiellement floutés | Identifiants fédérés GitHub vers Azure | ☑ |
+| 8 | `08-codeowners.png` | GitHub, `.github/CODEOWNERS` | Le fichier `* @FOGUERAYAN` | Propriétaire du code | ☑ |
 
 ## Sections 4 et 5 : calcul et réseau (Godwin)
 

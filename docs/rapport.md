@@ -360,7 +360,25 @@ Le propriétaire des dépôts garde la possibilité de contourner ces règles po
 
 Les retours de relecture sont écrits dans la review de la PR, avec des remarques **bloquantes** (à traiter avant merge) et **non bloquantes** (à prendre en compte ensuite). Exemple : la relecture du module de stockage a demandé une règle du NSG de `snet-data` pour la Function ; Godwin l'a ajoutée dans la PR suivante.
 
-*Figures 3 et 4 (voir [`captures.md`](captures.md)) : règles de protection de `main` et PR bloquée en attente de review.*
+![Fichier CODEOWNERS](captures/08-codeowners.png)
+
+*Figure 8 – fichier `CODEOWNERS` : le propriétaire du dépôt doit approuver chaque Pull Request.*
+
+![Règles de protection de main : PR, approbation, code owner, branche à jour](captures/03a-protection-main.png)
+
+![Règles de protection de main : checks obligatoires](captures/03b-protection-checks.png)
+
+![Règles de protection de main : force push et suppression interdits](captures/03c-protection-force-push.png)
+
+*Figure 3 – règles de protection de `main` (dépôt application) : Pull Request obligatoire, 1 approbation, review des code owners, approbations invalidées par un nouveau commit, checks `lint-test`, `docker-build` et `gitleaks` obligatoires, branche à jour, force push et suppression interdits.*
+
+![PR bloquée en attente d'approbation](captures/04-pr-bloquee.png)
+
+*Figure 4 – PR bloquée : les checks sont verts mais « Approval required », une approbation est encore nécessaire avant le merge.*
+
+![Réglages de merge : squash seul et suppression automatique des branches](captures/05-reglages-merge.png)
+
+*Figure 5 – réglages de merge : seul « Allow squash merging » est activé, et les branches sont supprimées automatiquement après merge.*
 
 ### 6.3 Conventions de commit
 
@@ -388,7 +406,9 @@ Workflow `ci.yml`, déclenché sur chaque PR vers `main` et sur chaque push sur 
 
 Les dépendances de développement sont à versions fixées (`requirements-dev.txt`) et mises en cache pour des résultats reproductibles. L'image publiée n'est pas poussée par ce workflow : la publication est séparée (section 6.6).
 
-*Figure 1 : exécution réussie de la CI de l'application.*
+![Exécution réussie de la CI de l'application](captures/01-ci-app-verte.png)
+
+*Figure 1 – exécution réussie de la CI de l'application (`lint-test`, `docker-build`, `gitleaks`).*
 
 ### 6.5 Pipeline CI – infrastructure
 
@@ -404,7 +424,9 @@ Workflow `ci.yml` du dépôt infrastructure.
 
 Il n'y a pas de `terraform plan` dans la CI : l'état distant et les pare-feux du Key Vault et du stockage sont filtrés par IP, et donner à la CI un rôle assez large pour planifier et appliquer a été jugé disproportionné pour ce projet. Le `plan` est lancé à la main par un membre de l'équipe, toujours avec `-var-file=envs/prod.tfvars`, et son résultat est collé dans la PR avant l'`apply`.
 
-*Figure 2 : exécution réussie de la CI de l'infrastructure.*
+![Exécution réussie de la CI de l'infrastructure](captures/02-ci-infra-verte.png)
+
+*Figure 2 – exécution réussie de la CI de l'infrastructure (`terraform`, `gitleaks`).*
 
 ### 6.6 Pipeline CD
 
@@ -417,7 +439,13 @@ La mise à jour de la VM n'est pas automatique : on change `app_image_tag` (SHA 
 
 Deux pièges d'OIDC ont été rencontrés : le refus de créer une application Entra ID (solution : identité managée avec identifiant fédéré) et le sujet OIDC « immuable » envoyé par GitHub (solution : second identifiant fédéré). Le détail est dans [`oidc-github-azure.md`](oidc-github-azure.md) et en section 9.
 
-*Figures 6 et 7 : publication réussie et identifiants fédérés.*
+![Publication de l'image réussie](captures/06-publish-vert.png)
+
+*Figure 6 – publication réussie de l'image dans l'ACR (workflow lancé à la main, tag = SHA du commit).*
+
+![Identifiants fédérés de id-cap90-github dans le portail Azure](captures/07-identifiant-federe.png)
+
+*Figure 7 – identifiants fédérés de l'identité managée `id-cap90-github` : `github-main` (sujet classique) et `github-main-immuable` (sujet immuable envoyé par GitHub).*
 
 ### 6.7 Organisation de l'Infrastructure as Code
 
@@ -751,12 +779,12 @@ Avec plus de temps ou un abonnement complet :
 
 ### 9.5 Enseignements
 
-*(Une courte contribution de chaque membre, à relire par son auteur.)*
+
 
 - **Rayan :** écrire le contrat d'interface avant le code évite la plupart des écarts entre membres ; vérifier l'état réel d'Azure et pas seulement le code (quota, fournisseurs, sujets OIDC) fait gagner du temps ; protéger `main` et écrire les remarques de relecture dans les reviews rend le travail traçable.
-- **Godwin :** *(à compléter)*
-- **Maroua :** *(à compléter)*
-- **Hafsatou :** *(à compléter)*
+- **Godwin :** le quota à 0 vCPU, qui a imposé la VM Spot, a montré qu'il faut tenter un déploiement réel très tôt plutôt que de se fier au seul `plan`. Les pièges du provider (fournisseur `Microsoft.App`, paramètre `AzureWebJobsStorage`) ont appris à lire le journal d'activité Azure et à documenter chaque contournement.
+- **Maroua :** la gouvernance demande de penser aux effets de bord : un `deny` aurait bloqué le disque système de la VM, d'où l'effet `modify`. Un `plan` lancé depuis un autre poste ne dit pas la même chose (pare-feux par IP, rôle du déployeur), et les rôles RBAC se propagent avec un délai, d'où les réessais au démarrage de la VM.
+- **Hafsatou :** concevoir le stockage à partir de la fréquence d'accès (Hot, Cool, suppression à 30 jours, ZRS) et de l'accès sans clé (identités managées, User Delegation SAS). Tester d'abord en local avec Azurite puis en réel a permis de séparer les erreurs de code des erreurs d'infrastructure.
 
 ## 10. Annexes
 
