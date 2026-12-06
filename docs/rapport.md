@@ -1,8 +1,24 @@
-# Cap90 – Rapport de rendu
+<p align="left"><img src="images/logo-junia.png" alt="JUNIA, Grande école d'ingénieurs" width="280"></p>
 
-Projet Cloud Computing, JUNIA ISEN, équipe 17. Rendu : 7 décembre 2026.
+# Rapport de rendu – Projet Cloud Computing : Cap90
 
-> Numérotation identique au modèle de rapport Word. Sections 1 et 3 (Hafsatou) et 7 et 8 (Maroua) transposées depuis le Word du 5 décembre 2026 ; les captures d'écran restent à ajouter (voir [`captures.md`](captures.md)).
+**Déploiement d'une application sur Microsoft Azure avec Terraform et GitHub Actions**
+
+| Membre | Rôle | Sections rédigées |
+|---|---|---|
+| Godwin Walter DOSSA | P1 : Réseau & calcul | 4, 5 |
+| Maroua HIMMICH | P2 : Sécurité, gouvernance, supervision | 7, 8 |
+| Amadou DOUSSA HAFSATOU | P3 : Application & stockage | 1, 3 |
+| Rayan Junior FOGUE | P4 : Git, CI/CD & rapport | 2, 6, 9, 10 |
+
+| Information | Valeur |
+|---|---|
+| Cours | Cloud Computing, JUNIA ISEN |
+| Équipe | Équipe 17 |
+| Dépôt application | https://github.com/FOGUERAYAN/PROJET-Cloud_Computing_Group17 |
+| Dépôt infrastructure | https://github.com/FOGUERAYAN/PROJET_Cloud_Computing_Group17_Infrastructure |
+| URL publique de l'application | http://cap90-prod-frc.francecentral.cloudapp.azure.com (la VM n'est démarrée que pour les démonstrations) |
+| Date de rendu | 7 décembre 2026 |
 
 ## 1. Contexte et objectifs
 
@@ -93,6 +109,16 @@ Volontairement exclu :
 
 L'ACR est dans le module `security` (et non `compute`). Il n'y a pas de Queue Storage : les messages asynchrones n'étaient pas nécessaires, la Function est déclenchée par un minuteur.
 
+![Ressources du groupe rg-cap90-prod-frc (1/4)](captures/11-groupe-ressources.png)
+
+![Ressources du groupe rg-cap90-prod-frc (2/4)](captures/11b-groupe-ressources.png)
+
+![Ressources du groupe rg-cap90-prod-frc (3/4)](captures/11c-groupe-ressources.png)
+
+![Ressources du groupe rg-cap90-prod-frc (4/4)](captures/11d-groupe-ressources.png)
+
+*Figure 11 – ressources déployées par Terraform dans le groupe `rg-cap90-prod-frc` (portail Azure, en quatre parties).*
+
 ### 2.3 Fonctionnement général
 
 Un utilisateur ouvre l'application par son nom DNS public. La requête HTTP arrive sur le Load Balancer (port 80), qui la transmet au port 8000 de la VM si la sonde `/health` la voit saine. Le conteneur Cap90 répond et, pour les données, obtient un jeton avec son identité managée : il lit et écrit les blobs (coffre-fort, photos) par le private endpoint du stockage et les tables (profils, démarches, annonces, heures) par le service endpoint, sans clé ni mot de passe. La clé de signature des sessions (`SECRET_KEY`) a été lue une seule fois dans le Key Vault au démarrage de la VM et reste en mémoire.
@@ -153,6 +179,10 @@ Deux solutions complémentaires sont utilisées, au sein d'un même compte de st
 
 Le stockage objet (Blob) convient aux fichiers et aux images. Le stockage Table, une base NoSQL clé-valeur, convient aux données structurées et simples de l'application. Table Storage a été préféré à une base relationnelle ou à Cosmos DB pour son coût très faible et sa simplicité, suffisants pour le volume visé. Le stockage fichier, bloc et file d'attente n'a pas été retenu : une file d'attente constituerait une évolution possible pour découpler le dépôt d'une annonce du traitement de sa photo.
 
+![Conteneurs du compte de stockage](captures/17-stockage-contenu.png)
+
+*Figure 17 – conteneurs du compte `stcap90prodfrc` : `annonces-photos`, `coffre` et `medias-lille`, tous en accès anonyme « Private » (le conteneur `$logs` est créé par Azure). La liste des tables n'est pas lisible depuis un compte en lecture seule.*
+
 ### 3.3 Niveaux d'accès (Hot / Cool / Cold / Archive)
 
 Les conteneurs sont créés au niveau Hot, adapté aux données consultées fréquemment : c'est le cas des tables et des photos des lieux, lues à chaque visite.
@@ -195,6 +225,14 @@ L'accès au stockage combine plusieurs mesures :
 - **Contrôle d'accès au moindre privilège** : l'identité de l'application reçoit uniquement les rôles Storage Blob Data Contributor, Storage Table Data Contributor et Storage Blob Delegator, limités à ce compte. L'identité de la fonction planifiée reçoit seulement les deux rôles de données, sans le Blob Delegator dont elle n'a pas besoin.
 - **Partage sécurisé** : le lien de partage de 24 heures du coffre-fort est une User Delegation SAS, signée grâce à l'identité managée et non à une clé de compte. Il donne un accès en lecture seule à un seul fichier, pour une durée limitée.
 
+![Réseau du compte de stockage : accès depuis les réseaux sélectionnés](captures/16-stockage-reseau.png)
+
+*Figure 16 – restriction réseau du compte de stockage : accès public activé uniquement depuis les réseaux sélectionnés (3 réseaux virtuels, 1 adresse IP, 1 exception).*
+
+![Private endpoint du stockage](captures/18-private-endpoint.png)
+
+*Figure 18 – private endpoint `pe-stcap90prodfrc-blob` du compte de stockage, connexion approuvée.*
+
 ## 4. Conception du calcul
 
 *(Godwin)*
@@ -205,6 +243,18 @@ L'accès au stockage combine plusieurs mesures :
 |---|---|---|---|
 | Application web | VM Linux Standard F1als v7 en Spot (Ubuntu 24.04) | IaaS | Fait tourner le conteneur Cap90 (Flask + Gunicorn, port 8000), derrière le Load Balancer |
 | Traitement asynchrone | Azure Function, plan Flex Consumption (FC1), Python 3.12 | Serverless | Minuteur nocturne : purge des annonces expirées et rappels aux utilisateurs |
+
+![VM vm-cap90-prod-frc en cours d'exécution, sans IP publique](captures/14-vm.png)
+
+![VM Spot : éviction Deallocate](captures/14b-vm-spot.png)
+
+*Figure 14 – VM `vm-cap90-prod-frc` : en cours d'exécution, sans IP publique sur la carte réseau principale (la seule adresse associée est celle de la passerelle NAT, pour la sortie), puis réglages Spot avec la politique d'éviction `Deallocate`.*
+
+![Function func-cap90-prod-frc en exécution](captures/15-function.png)
+
+![Fonction taches_nocturnes activée](captures/15b-function-taches.png)
+
+*Figure 15 – Function `func-cap90-prod-frc` (plan Flex Consumption, en exécution) et fonction `taches_nocturnes` (minuteur, activée).*
 
 ### 4.2 Justification du modèle de calcul
 
@@ -283,6 +333,12 @@ Azure réserve 5 adresses par subnet : un /24 donne donc 251 adresses utilisable
 | nsg-data | 110 | Allow-HTTPS-From-Func | In | snet-func | snet-data | 443 | Allow | Function vers le blob (private endpoint) |
 | nsg-data | 4000 | Deny-VNet-Inbound | In | VirtualNetwork | * | * | Deny | Isole snet-data du reste du VNet |
 
+![Règles du NSG nsg-app](captures/13-nsg.png)
+
+![Règles du NSG nsg-data](captures/13b-nsg-data.png)
+
+*Figure 13 – règles entrantes de `nsg-app` (port 8000 depuis Internet) et de `nsg-data` (443 depuis `snet-app` et `snet-func`, puis `Deny-VNet-Inbound`).*
+
 ### 5.4 Point d'entrée public
 
 | Élément du Load Balancer | Configuration |
@@ -292,6 +348,20 @@ Azure réserve 5 adresses par subnet : un /24 donne donc 251 adresses utilisable
 | Backend pool | `bepool-app` : carte réseau de la VM dans snet-app |
 | Sonde de santé | `probe-health` : HTTP GET /health sur le port 8000, toutes les 15 s |
 | Règle de répartition | `rule-http-80` : TCP 80 vers 8000, SNAT sortant désactivé (la sortie passe par la NAT) |
+
+![Règle, pool et sonde du Load Balancer](captures/12-load-balancer.png)
+
+![Intégrité du backend du Load Balancer](captures/12b-load-balancer-sante.png)
+
+*Figure 12 – Load Balancer : règle `rule-http-80` (TCP 80 vers 8000), pool `bepool-app`, sonde `probe-health`, et état d'intégrité « 100 % des instances sont saines ».*
+
+![Cap90 en ligne derrière le Load Balancer](captures/09-app-azure.png)
+
+*Figure 9 – Cap90 en ligne sur l'URL publique du Load Balancer. Le navigateur signale « Non sécurisé » : l'entrée est en HTTP clair, limite assumée en section 9.*
+
+![Réponse de la sonde de santé /health](captures/10-health.png)
+
+*Figure 10 – réponse de la sonde de santé `GET /health`.*
 
 ### 5.5 Flux de communication utilisateur → données
 
@@ -360,7 +430,25 @@ Le propriétaire des dépôts garde la possibilité de contourner ces règles po
 
 Les retours de relecture sont écrits dans la review de la PR, avec des remarques **bloquantes** (à traiter avant merge) et **non bloquantes** (à prendre en compte ensuite). Exemple : la relecture du module de stockage a demandé une règle du NSG de `snet-data` pour la Function ; Godwin l'a ajoutée dans la PR suivante.
 
-*Figures 3 et 4 (voir [`captures.md`](captures.md)) : règles de protection de `main` et PR bloquée en attente de review.*
+![Fichier CODEOWNERS](captures/08-codeowners.png)
+
+*Figure 8 – fichier `CODEOWNERS` : le propriétaire du dépôt doit approuver chaque Pull Request.*
+
+![Règles de protection de main : PR, approbation, code owner, branche à jour](captures/03a-protection-main.png)
+
+![Règles de protection de main : checks obligatoires](captures/03b-protection-checks.png)
+
+![Règles de protection de main : force push et suppression interdits](captures/03c-protection-force-push.png)
+
+*Figure 3 – règles de protection de `main` (dépôt application) : Pull Request obligatoire, 1 approbation, review des code owners, approbations invalidées par un nouveau commit, checks `lint-test`, `docker-build` et `gitleaks` obligatoires, branche à jour, force push et suppression interdits.*
+
+![PR bloquée en attente d'approbation](captures/04-pr-bloquee.png)
+
+*Figure 4 – PR bloquée : les checks sont verts mais « Approval required », une approbation est encore nécessaire avant le merge.*
+
+![Réglages de merge : squash seul et suppression automatique des branches](captures/05-reglages-merge.png)
+
+*Figure 5 – réglages de merge : seul « Allow squash merging » est activé, et les branches sont supprimées automatiquement après merge.*
 
 ### 6.3 Conventions de commit
 
@@ -388,7 +476,9 @@ Workflow `ci.yml`, déclenché sur chaque PR vers `main` et sur chaque push sur 
 
 Les dépendances de développement sont à versions fixées (`requirements-dev.txt`) et mises en cache pour des résultats reproductibles. L'image publiée n'est pas poussée par ce workflow : la publication est séparée (section 6.6).
 
-*Figure 1 : exécution réussie de la CI de l'application.*
+![Exécution réussie de la CI de l'application](captures/01-ci-app-verte.png)
+
+*Figure 1 – exécution réussie de la CI de l'application (`lint-test`, `docker-build`, `gitleaks`).*
 
 ### 6.5 Pipeline CI – infrastructure
 
@@ -404,7 +494,9 @@ Workflow `ci.yml` du dépôt infrastructure.
 
 Il n'y a pas de `terraform plan` dans la CI : l'état distant et les pare-feux du Key Vault et du stockage sont filtrés par IP, et donner à la CI un rôle assez large pour planifier et appliquer a été jugé disproportionné pour ce projet. Le `plan` est lancé à la main par un membre de l'équipe, toujours avec `-var-file=envs/prod.tfvars`, et son résultat est collé dans la PR avant l'`apply`.
 
-*Figure 2 : exécution réussie de la CI de l'infrastructure.*
+![Exécution réussie de la CI de l'infrastructure](captures/02-ci-infra-verte.png)
+
+*Figure 2 – exécution réussie de la CI de l'infrastructure (`terraform`, `gitleaks`).*
 
 ### 6.6 Pipeline CD
 
@@ -417,7 +509,17 @@ La mise à jour de la VM n'est pas automatique : on change `app_image_tag` (SHA 
 
 Deux pièges d'OIDC ont été rencontrés : le refus de créer une application Entra ID (solution : identité managée avec identifiant fédéré) et le sujet OIDC « immuable » envoyé par GitHub (solution : second identifiant fédéré). Le détail est dans [`oidc-github-azure.md`](oidc-github-azure.md) et en section 9.
 
-*Figures 6 et 7 : publication réussie et identifiants fédérés.*
+![Publication de l'image réussie](captures/06-publish-vert.png)
+
+*Figure 6 – publication réussie de l'image dans l'ACR (workflow lancé à la main, tag = SHA du commit).*
+
+![Identifiants fédérés de id-cap90-github dans le portail Azure](captures/07-identifiant-federe.png)
+
+*Figure 7 – identifiants fédérés de l'identité managée `id-cap90-github` : `github-main` (sujet classique) et `github-main-immuable` (sujet immuable envoyé par GitHub).*
+
+![Image cap90 dans l'ACR](captures/20-acr.png)
+
+*Figure 20 – dépôt `cap90` de l'ACR `acrcap90prodfrc` : un tag par SHA de commit, jamais `latest`.*
 
 **Exécutions de référence.** En complément des captures d'écran, voici des exécutions réussies, consultables sur GitHub (les dépôts sont publics) :
 
@@ -503,7 +605,6 @@ La VM utilise une offre Spot et peut être évincée ou recréée lors des opér
 
 **Identités des Azure Policies.** Chaque assignation de stratégie Azure utilisant l'effet Modify dispose d'une identité managée de type system-assigned. Chaque identité reçoit le rôle RBAC Contributor au niveau du groupe de ressources afin de pouvoir appliquer les modifications de tags sur les ressources concernées.
 
-*Figure 7.1 – Identités managées utilisées par l'application et l'Azure Function. (capture à ajouter, voir [`captures.md`](captures.md))*
 
 ### 7.2 Attributions RBAC
 
@@ -529,7 +630,9 @@ Les rôles relatifs au stockage sont attribués par le module Terraform `storage
 
 Après le déploiement, les attributions RBAC de l'identité managée de l'application (`id-cap90-prod-frc-app`) ont été vérifiées dans le portail Azure, dans la rubrique « Attributions de rôles Azure ». Les cinq rôles attendus sont présents sur les ressources correspondantes : AcrPull, Key Vault Secrets User, Storage Blob Data Contributor, Storage Table Data Contributor et Storage Blob Delegator.
 
-*Figure 7.2 – Vérification des attributions RBAC. (capture à ajouter)*
+![Attributions de rôles de l'identité de l'application](captures/21-roles.png)
+
+*Figure 21 (7.2) – attributions RBAC de l'identité `id-cap90-prod-frc-app` dans le portail Azure : AcrPull, Key Vault Secrets User, Storage Blob Delegator, Storage Table Data Contributor et Storage Blob Data Contributor.*
 
 ### 7.3 Gestion des secrets
 
@@ -541,6 +644,12 @@ Après le déploiement, les attributions RBAC de l'identité managée de l'appli
 - Pare-feu en `Deny` par défaut. Sont autorisés : le sous-réseau `snet-app` (service endpoint `Microsoft.KeyVault`), les IP des déployeurs, et les services Azure de confiance (`bypass = AzureServices`).
 - Suppression logique de 7 jours.
 - Journaux d'audit (`AuditEvent`) envoyés vers Log Analytics.
+
+![Key Vault kv-cap90-prod-frc : vue d'ensemble](captures/19-keyvault.png)
+
+![Key Vault : pare-feu et réseaux virtuels](captures/19b-keyvault-reseau.png)
+
+*Figure 19 – Key Vault `kv-cap90-prod-frc` : suppression logique activée, protection contre la purge désactivée, tags `environment`, `owner` et `project` ; accès limité aux réseaux et IP sélectionnés (`vnet-cap90-prod-frc`, une adresse de déployeur, masquée).*
 
 **Valeurs fournies hors Git.** L'adresse e-mail utilisée pour les alertes et les adresses IP des déployeurs sont transmises à Terraform au moyen de variables d'environnement lors de l'exécution de la commande `terraform apply`. Ces informations ne sont enregistrées ni dans le dépôt GitHub public, ni dans les fichiers `.tfvars`, ni dans le code source.
 
@@ -569,7 +678,6 @@ Trois tags sont utilisés pour identifier les ressources et faciliter leur suivi
 
 Les trois tags sont définis de manière centralisée dans le fichier racine Terraform (`local.tags`), à partir des variables `owner`, `project` et `environment`. Ils sont ensuite transmis à chaque module à l'aide du paramètre `tags`. Les ressources gérées par Terraform reçoivent ainsi une nomenclature cohérente, sans duplication de la définition des tags. Une stratégie Azure Policy complète ce dispositif pour les ressources créées hors Terraform.
 
-*Figure 7.4 – Tags de gouvernance appliqués au groupe de ressources Azure. (capture à ajouter)*
 
 ### 7.5 Stratégies Azure Policy
 
@@ -595,9 +703,13 @@ L'effet Modify a été retenu afin de corriger automatiquement les tags manquant
 
 **Application et vérification.** La PR #30, qui introduit les trois assignations de stratégie, leurs identités managées et les tâches de remédiation, a été fusionnée puis appliquée avec Terraform. L'exécution de `terraform apply` a créé neuf ressources, sans modification ni suppression de ressources existantes.
 
-La conformité des ressources sera vérifiée dans le portail Azure, dans la rubrique Azure Policy → Compliance, au niveau du groupe de ressources, après l'exécution des tâches de remédiation.
+**Vérification de la conformité (5 décembre 2026).** Dans le portail Azure (Azure Policy → Compliance), chacune des trois assignations évalue 31 ressources du groupe `rg-cap90-prod-frc` : 30 sont conformes (97 %) et une ne l'est pas. La seule ressource non conforme est le groupe d'actions système « Application Insights Smart Detection », créé automatiquement par Azure ; la VM, son disque système, l'ACR, le Key Vault, les alertes, le test de disponibilité et les identités sont conformes.
 
-*Figure 7.5 – État de conformité des stratégies Azure Policy appliquées aux tags obligatoires. (capture à ajouter)*
+![Conformité des trois assignations de policy sur les tags](captures/22-policy.png)
+
+![Ressources évaluées par l'assignation du tag owner](captures/22b-policy-ressources.png)
+
+*Figure 22 (7.5) – conformité des trois assignations « Hériter du tag … du groupe de ressources » (97 %, 30 ressources conformes sur 31) et détail des ressources évaluées pour le tag `owner` : la VM et son disque système sont conformes.*
 
 ### 7.6 Supervision
 
@@ -613,26 +725,34 @@ La variable `APPLICATIONINSIGHTS_CONNECTION_STRING` est prévue dans le contrat 
 
 **Correctif apporté.** Azure ajoute automatiquement un tag système de type `hidden-link` au test de disponibilité. Cette modification entraînait un écart permanent dans le résultat de `terraform plan`, même en l'absence de changement volontaire de configuration. Pour éviter cette différence récurrente, un bloc `lifecycle { ignore_changes = [tags] }` a été ajouté afin que Terraform ignore les modifications des tags effectuées automatiquement par Azure (PR #29).
 
+![Application Insights : requêtes, temps de réponse et disponibilité sur 30 jours](captures/23-appinsights.png)
+
+*Figure 23 – Application Insights `appi-cap90-prod-frc` sur 30 jours : le test de disponibilité de `/health` est actif (la courbe de disponibilité chute pendant les arrêts de la VM, avec une moyenne de 26 %) ; seules 2 requêtes serveur sont enregistrées, ce qui rejoint la limite sur la télémétrie envoyée par le code de l'application.*
+
 ### 7.7 Règles d'alerte
 
 Plusieurs règles d'alerte sont configurées pour suivre la disponibilité, les erreurs HTTP, la latence et la consommation du budget.
 
 | Alerte | Signal | Condition | Sévérité | Fenêtre | Fréquence |
 |---|---|---|---|---|---|
-| Disponibilité | `availabilityResults/availabilityPercentage` (moyenne) | Inférieure à 90 % | 1 – Critique | 15 min | 5 min |
-| Erreurs HTTP | `requests/failed` (nombre) | Supérieur à 5 | 2 – Erreur | 5 min | 1 min |
-| Latence | `requests/duration` (moyenne) | Supérieure à 2 000 ms | 3 – Avertissement | 15 min | 5 min |
-| Budget | Budget mensuel du groupe de ressources | 80 % consommé (réel) et 100 % (prévisionnel) sur 50 $ | — | Mensuelle | Mensuelle |
+| Disponibilité | `availabilityResults/availabilityPercentage` (moyenne) | Inférieure à 90 % | 1 – Error | 15 min | 5 min |
+| Erreurs HTTP | `requests/failed` (nombre) | Supérieur à 5 | 2 – Warning | 5 min | 1 min |
+| Latence | `requests/duration` (moyenne) | Supérieure à 2 000 ms | 3 – Informational | 15 min | 5 min |
+| Budget | Budget mensuel du groupe de ressources | 80 % consommé (réel) et 100 % (prévisionnel) sur 50 € | — | Mensuelle | Mensuelle |
 
 L'alerte « Erreurs HTTP » s'appuie sur la métrique `requests/failed`, qui comptabilise les requêtes en échec, notamment les réponses HTTP dont le code est supérieur ou égal à 400. Cette métrique ne permet donc pas d'isoler uniquement les erreurs serveur 5xx. Une détection plus précise nécessiterait une requête KQL filtrant les codes de réponse HTTP concernés.
 
-*Figure 7.7 – Règles d'alerte configurées dans Azure Monitor. (capture à ajouter)*
+![Règles d'alerte Azure Monitor](captures/24-alertes.png)
+
+*Figure 24 (7.7) – les trois règles d'alerte de métrique sur Application Insights, activées. Les niveaux de sévérité sont ceux du portail (1 – Error, 2 – Warning, 3 – Informational).*
 
 ### 7.8 Tableau de bord
 
 Le tableau de bord `dash-cap90-prod-frc` est déployé à l'aide de Terraform. Il regroupe une description du service, le nombre total de requêtes et le nombre de requêtes en échec. Ces indicateurs permettent de suivre rapidement l'activité de l'application et d'identifier d'éventuels problèmes de réponse.
 
-*Figure 7.8 – Tableau de bord de supervision Azure. (capture à ajouter ; numérotée 7.5 dans le Word, doublon avec la figure de conformité)*
+![Tableau de bord Cap90 - Supervision](captures/25-dashboard.png)
+
+*Figure 25 (7.8) – tableau de bord « Cap90 - Supervision » : description, requêtes et requêtes en échec (aucune requête sur les dernières 24 heures, la VM étant arrêtée).*
 
 ### 7.9 Limites de cette section
 
@@ -673,7 +793,13 @@ En intégrant la machine virtuelle et son disque, estimés respectivement entre 
 
 **Observation des coûts en conditions réelles.** La mesure réalisée par l'équipe en conditions réelles fait apparaître un coût d'environ 2,5 USD par jour lorsque le Load Balancer, la NAT Gateway et la machine virtuelle sont déployés simultanément. Cette valeur correspond à une observation ponctuelle et dépend notamment de la durée réelle de fonctionnement des ressources. Elle ne doit donc pas être confondue avec une estimation mensuelle calculée sur la base d'une infrastructure active 24 h/24.
 
-*Figure 8.1 – Estimation des coûts. (capture à ajouter)*
+**Relevé réel dans Cost Management (6 décembre 2026).** Pour le groupe `rg-cap90-prod-frc`, le coût cumulé en décembre est de **11,59 €**, la prévision du mois de **61,33 €** pour un budget de **50 €** par mois (budget créé le 1er novembre 2026). Par service, la NAT Gateway représente 5,15 €, Azure Monitor 2,46 €, le réseau virtuel 2,27 €, le Container Registry 0,78 € et le stockage environ 0,4 €. La NAT Gateway est donc bien le premier poste, ce qui confirme l'estimation ci-dessus ; la prévision dépasse légèrement le budget si l'infrastructure reste déployée tout le mois.
+
+![Budget du groupe de ressources](captures/26-budget.png)
+
+![Analyse des coûts du groupe de ressources](captures/26b-cost-analysis.png)
+
+*Figure 26 – budget mensuel de 50 € et analyse des coûts réels du groupe de ressources (portail Azure, Cost Management).*
 
 ### 8.1 Hypothèses
 
@@ -694,7 +820,7 @@ En pratique, l'infrastructure n'est pas déployée en permanence. L'équipe exé
 
 **Supervision.** La fréquence du test de disponibilité et le nombre de régions utilisées peuvent être réduits pour limiter les coûts. Le quota journalier d'ingestion de Log Analytics, fixé à 0,5 Go, ainsi que la rétention des données de 30 jours permettent également de maîtriser les dépenses liées à la supervision.
 
-**Budget et alertes de coût.** Un budget mensuel de 50 USD est configuré pour le groupe de ressources. Des alertes sont prévues à 80 % de consommation réelle et à 100 % de consommation prévisionnelle afin de prévenir l'équipe et d'anticiper les éventuels dépassements. Ces alertes permettent de suivre les dépenses, mais ne bloquent pas automatiquement la consommation.
+**Budget et alertes de coût.** Un budget mensuel de 50 € est configuré pour le groupe de ressources. Des alertes sont prévues à 80 % de consommation réelle et à 100 % de consommation prévisionnelle afin de prévenir l'équipe et d'anticiper les éventuels dépassements. Ces alertes permettent de suivre les dépenses, mais ne bloquent pas automatiquement la consommation.
 
 **Tags.** Les tags `project` et `owner` permettent d'identifier les ressources associées au projet et à l'équipe dans Azure Cost Management. Ils facilitent l'analyse et le suivi des coûts, sans réduire directement les dépenses.
 
@@ -760,12 +886,12 @@ Avec plus de temps ou un abonnement complet :
 
 ### 9.5 Enseignements
 
-*(Une courte contribution de chaque membre, à relire par son auteur.)*
+
 
 - **Rayan :** écrire le contrat d'interface avant le code évite la plupart des écarts entre membres ; vérifier l'état réel d'Azure et pas seulement le code (quota, fournisseurs, sujets OIDC) fait gagner du temps ; protéger `main` et écrire les remarques de relecture dans les reviews rend le travail traçable.
-- **Godwin :** *(à compléter)*
-- **Maroua :** *(à compléter)*
-- **Hafsatou :** *(à compléter)*
+- **Godwin :** le quota à 0 vCPU, qui a imposé la VM Spot, a montré qu'il faut tenter un déploiement réel très tôt plutôt que de se fier au seul `plan`. Les pièges du provider (fournisseur `Microsoft.App`, paramètre `AzureWebJobsStorage`) ont appris à lire le journal d'activité Azure et à documenter chaque contournement.
+- **Maroua :** la gouvernance demande de penser aux effets de bord : un `deny` aurait bloqué le disque système de la VM, d'où l'effet `modify`. Un `plan` lancé depuis un autre poste ne dit pas la même chose (pare-feux par IP, rôle du déployeur), et les rôles RBAC se propagent avec un délai, d'où les réessais au démarrage de la VM.
+- **Hafsatou :** concevoir le stockage à partir de la fréquence d'accès (Hot, Cool, suppression à 30 jours, ZRS) et de l'accès sans clé (identités managées, User Delegation SAS). Tester d'abord en local avec Azurite puis en réel a permis de séparer les erreurs de code des erreurs d'infrastructure.
 
 ## 10. Annexes
 
@@ -845,9 +971,9 @@ Ensuite, supprimer à la main ce qui est hors Terraform : `az group delete --nam
 | Membre | Outil | Usage | Validation |
 |---|---|---|---|
 | Rayan | Claude Code | Analyse des deux dépôts, diagnostic des conflits de la PR #1, protection de `main`, CODEOWNERS, squash seul, workflows CI (ruff, pytest, build Docker, gitleaks, terraform, actionlint), publication de l'image et déploiement de la Function par OIDC, relecture technique des PR des autres membres, contrat d'interface, rapport, captures | Relu par Rayan ; actions Azure et GitHub (secrets, variables, identifiant fédéré, protections, merges) exécutées après accord explicite |
-| Godwin | Claude Code (mention dans la PR #39) | *(à compléter : réseau, VM, Function, diagnostic des erreurs d'apply)* | *(à compléter)* |
-| Hafsatou | *(à compléter)* | *(application, stockage, Function)* | *(à compléter)* |
-| Maroua | *(à compléter)* | *(sécurité, supervision, policy)* | *(à compléter)* |
+| Godwin | Claude Code (mention « Generated with Claude Code » dans la PR #39) | Travaux concernés : réseau, VM, Function. Détail de l'usage non précisé par l'intéressé à la date du rendu | Relecture de ses PR par le code owner, `terraform plan` collé dans les PR, vérification dans le portail Azure |
+| Hafsatou | Aucun outil d'IA identifié dans l'historique des dépôts (PR et commits) | Travaux concernés : application, stockage, Function. Déclaration individuelle non fournie à la date du rendu | Relecture de ses PR par le code owner, tests et lint de la CI |
+| Maroua | Aucun outil d'IA identifié dans l'historique des dépôts (PR et commits) | Travaux concernés : sécurité, supervision, policy. Déclaration individuelle non fournie à la date du rendu | Relecture de ses PR par le code owner, `terraform plan` collé dans les PR |
 
 **Garde-fous.** Les PR passent par une review humaine (1 approbation, code owner obligatoire, CI verte requise, squash seul). Les remarques de relecture sont écrites dans les reviews, avec la distinction bloquant / non bloquant. Les changements d'infrastructure passent par un `terraform plan` collé dans la PR avant l'`apply`, fait à la main par un membre de l'équipe.
 
