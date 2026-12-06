@@ -2,7 +2,7 @@
 
 Projet Cloud Computing, JUNIA ISEN, équipe 17. Rendu : 7 décembre 2026.
 
-> Brouillon vivant, numéroté comme le modèle de rapport Word. Rédigées : sections 2, 6, 9 et 10 (Rayan), 4 et 5 (Godwin). À reprendre par leur auteur : 1 et 3 (Hafsatou), 7 et 8 (Maroua, version Word à transposer).
+> Brouillon vivant, numéroté comme le modèle de rapport Word. Rédigées dans ce fichier : sections 2, 6, 9 et 10 (Rayan), 4 et 5 (Godwin). Rédigées dans le Word, à transposer ici : 1 et 3 (Hafsatou), 7 et 8 (Maroua).
 
 ## 1. Contexte et objectifs
 
