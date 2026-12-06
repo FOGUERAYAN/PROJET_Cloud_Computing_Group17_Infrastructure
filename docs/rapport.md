@@ -419,6 +419,15 @@ Deux pièges d'OIDC ont été rencontrés : le refus de créer une application E
 
 *Figures 6 et 7 : publication réussie et identifiants fédérés.*
 
+**Exécutions de référence.** En complément des captures d'écran, voici des exécutions réussies, consultables sur GitHub (les dépôts sont publics) :
+
+| Pipeline | Dépôt | Commit | Date | Lien |
+|---|---|---|---|---|
+| CI Application (`lint-test`, `docker-build`, `gitleaks`) | application | `64291e0` | 02/12/2026 | [run 46950684373](https://github.com/FOGUERAYAN/PROJET-Cloud_Computing_Group17/actions/runs/46950684373) |
+| Publication de l'image dans l'ACR | application | `3bd82bf` | 28/11/2026 | [run 46191653171](https://github.com/FOGUERAYAN/PROJET-Cloud_Computing_Group17/actions/runs/46191653171) |
+| Déploiement de la Function | application | `64291e0` | 02/12/2026 | [run 46950999555](https://github.com/FOGUERAYAN/PROJET-Cloud_Computing_Group17/actions/runs/46950999555) |
+| CI Infrastructure (`terraform`, `gitleaks`) | infrastructure | `74fe5f1` | 06/12/2026 | [run 47634925495](https://github.com/FOGUERAYAN/PROJET_Cloud_Computing_Group17_Infrastructure/actions/runs/47634925495) |
+
 ### 6.7 Organisation de l'Infrastructure as Code
 
 **Modules**
