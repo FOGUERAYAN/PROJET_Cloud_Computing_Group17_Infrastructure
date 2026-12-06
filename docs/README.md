@@ -1,6 +1,6 @@
 # Rapport de rendu
 
-Le rapport est rédigé dans [`rapport.md`](rapport.md) (export PDF au rendu). Les schémas draw.io (sources `.drawio` et exports `.png`) sont dans `diagrams/`.
+Le rapport de rendu est le PDF [`Rapport_Projet_Cloud.pdf`](Rapport_Projet_Cloud.pdf) (46 pages). Sa source Markdown est [`rapport.md`](rapport.md). Les schémas draw.io (sources `.drawio` et exports `.png`) sont dans `diagrams/`.
 
 | # | Section | Rédaction |
 |---|---|---|
