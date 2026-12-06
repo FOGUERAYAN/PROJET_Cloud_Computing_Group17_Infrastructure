@@ -2,11 +2,68 @@
 
 Projet Cloud Computing, JUNIA ISEN, équipe 17. Rendu : 7 décembre 2026.
 
-> Brouillon vivant, numéroté comme le modèle de rapport Word. Rédigées dans ce fichier : sections 2, 6, 9 et 10 (Rayan), 4 et 5 (Godwin). Rédigées dans le Word, à transposer ici : 1 et 3 (Hafsatou), 7 et 8 (Maroua).
+> Numérotation identique au modèle de rapport Word. Sections 1 et 3 (Hafsatou) et 7 et 8 (Maroua) transposées depuis le Word du 5 décembre 2026 ; les captures d'écran restent à ajouter (voir [`captures.md`](captures.md)).
 
 ## 1. Contexte et objectifs
 
 *(Hafsatou)*
+
+### 1.1 Présentation de l'application
+
+Cap90 est une application web qui accompagne les personnes nouvellement arrivées dans la Métropole Européenne de Lille pendant leurs 90 premiers jours. Ces trois premiers mois concentrent des démarches administratives nombreuses et liées entre elles, comme la validation du visa, l'inscription à la sécurité sociale, l'ouverture d'un compte bancaire, la demande d'aide au logement ou la déclaration d'un médecin traitant. Ces démarches sont soumises à des délais stricts, dans un contexte souvent marqué par la barrière de la langue et l'isolement.
+
+À l'inscription, la personne répond à cinq questions : son statut, sa commune, sa date d'arrivée, sa langue maternelle et ses centres d'intérêt. À partir de ces réponses, l'application construit un rétroplanning daté et personnalisé des démarches, puis oriente la personne vers des ressources locales.
+
+L'application s'organise en plusieurs volets :
+
+- **Mes démarches** : un rétroplanning daté, groupé par urgence, avec les pièces à préparer et un bloc indiquant où se rendre.
+- **Lille** : les lieux utiles (CPAM, CAF, CROUS), les sites fiables pour se loger avec une fiche anti-arnaques, et une partie découverte de la ville.
+- **Entraide** : l'agenda de la semaine des distributions alimentaires et les possibilités de bénévolat.
+- **Travailler** : une jauge des 964 heures de travail annuelles autorisées pour les étudiants étrangers, et des fiches sur les droits.
+- **Coffre-fort** : le dépôt de justificatifs et la génération d'un lien de partage valable 24 heures.
+- **Notifications** : un récapitulatif des échéances proches et des actions à mener.
+
+### 1.2 Utilisateurs et cas d'usage
+
+L'application s'adresse aux personnes qui s'installent dans la métropole lilloise : étudiants internationaux, salariés expatriés et personnes réfugiées. Le choix de se concentrer sur un territoire précis permet de proposer des informations concrètes et vérifiées plutôt que des indications générales.
+
+### 1.3 Originalité
+
+Des services publics existent déjà, mais ils se limitent le plus souvent à de l'information. L'apport de Cap90 est de réunir en un seul endroit un planning daté des démarches, les ressources locales lilloises et l'entraide entre habitants, pour accompagner la personne de son arrivée jusqu'à son installation.
+
+### 1.4 Objectifs du projet
+
+Le contenu de l'application n'est pas le cœur de l'évaluation. L'objectif est de concevoir, déployer et exploiter une solution cohérente sur un cloud public en appliquant les notions du cours. Les objectifs visés sont les suivants :
+
+| Objectif | Comment il est atteint | Section |
+|---|---|---|
+| Infrastructure entièrement déclarée en code | Terraform, modules par domaine, état distant verrouillé | 6 |
+| Application accessible publiquement | Load Balancer et IP publique devant la machine virtuelle | 5 |
+| Sécurité par défaut | Identité managée, Key Vault, accès au moindre privilège | 7 |
+| Déploiement reproductible | Pipelines et README permettant de tout redéployer depuis zéro | 6, 10 |
+| Observabilité | Log Analytics, Application Insights, alertes et tableau de bord | 7 |
+
+Le présent document détaille la conception du stockage (section 3), qui soutient directement les volets coffre-fort, photos et données structurées de l'application.
+
+### 1.5 Périmètre
+
+Le projet se concentre sur la mise en place d'une architecture cloud complète et cohérente autour d'une application fonctionnelle, plutôt que sur la richesse de l'application elle-même.
+
+Inclus dans le périmètre :
+
+- Une application web fonctionnelle, déployée sur Azure et accessible par une URL publique, avec l'ensemble des volets décrits plus haut.
+- Une infrastructure entièrement décrite en Terraform : réseau, calcul, stockage, sécurité et supervision.
+- Un pipeline d'intégration continue et la publication de l'image applicative.
+- Un coffre-fort de justificatifs avec partage temporaire sécurisé, et une fonction planifiée pour les traitements de fond.
+- Un environnement de production unique, dans une seule région (France Central) et un seul abonnement.
+
+Volontairement exclu :
+
+- L'authentification par compte avec mot de passe : l'utilisateur est identifié par un simple pseudonyme conservé en session. Ce choix évite de stocker des identifiants sensibles et d'alourdir la gestion des données personnelles, pour un contenu applicatif qui n'est pas l'objet de l'évaluation.
+- L'envoi réel de notifications par e-mail : les rappels sont écrits dans les journaux, l'envoi d'e-mails étant prévu comme évolution, faute de service de messagerie disponible sur l'abonnement étudiant.
+- Le module d'annonces de dons côté interface : seule la logique de cycle de vie et de purge est en place, prête pour une version ultérieure.
+- La récupération en temps réel de données externes (offres d'emploi, horaires des services), remplacée par des informations vérifiées et mises à jour manuellement.
+- Pour la démonstration, le coffre-fort n'est utilisé qu'avec de faux documents, afin de ne manipuler aucune donnée d'identité réelle.
 
 ## 2. Vue d'ensemble de l'architecture
 
@@ -71,12 +128,72 @@ Côté livraison, la CI de l'application construit l'image et la publie dans l'A
 
 ## 3. Conception du stockage
 
-*(Hafsatou. Décisions de l'équipe à intégrer)*
+*(Hafsatou)*
 
-- Réplication **ZRS** conservée : sa disponibilité en `francecentral` a été vérifiée par Godwin sur l'abonnement de l'équipe, sans restriction.
-- Private endpoint pour le **Blob** et, sur proposition de Godwin, un second pour les **Tables**, afin que tout le trafic de données passe par `snet-data`, protégé par le même NSG.
-- La variable racine `deployer_ips` est déjà déclarée dans `security.tf` (PR #22 de Maroua) : le module de Hafsatou la réutilise sans la redéclarer. Les IP se saisissent **sans `/32`**, car Azure refuse ce suffixe dans `ip_rules`. La valeur est fournie hors Git (`TF_VAR_deployer_ips`).
-- Hafsatou câble son module dans le `main.tf` racine, avec les noms de Godwin : `module.network.subnet_data_id`, `module.network.subnet_app_id` et `azurerm_resource_group.main`.
+### 3.1 Besoins de l'application
+
+L'application manipule trois natures de données, aux usages différents :
+
+- **Des fichiers sensibles** : les justificatifs déposés dans le coffre-fort (passeport, bail, attestations), au format PDF, JPG ou PNG, limités à 10 Mo. Le volume est faible, de l'ordre de quelques fichiers par utilisateur, et ces fichiers sont déposés une fois puis rarement reconsultés.
+- **Des images** : les photos des lieux de la ville, servies dans les pages (environ 1,3 Mo au total en WebP), consultées fréquemment ; et les photos des annonces de dons, consultées modérément et supprimées au bout de 30 jours.
+- **Des données structurées** : les profils, les étapes du rétroplanning, les annonces et les heures de travail. Ce sont de petits enregistrements, lus et écrits fréquemment, interrogés par clé.
+
+Le volume global reste modeste, à l'échelle d'un projet étudiant. C'est la fréquence d'accès qui varie fortement d'une donnée à l'autre, ce qui oriente les choix de niveaux d'accès et de cycle de vie.
+
+### 3.2 Solutions de stockage retenues
+
+Deux solutions complémentaires sont utilisées, au sein d'un même compte de stockage StorageV2 (`stcap90prodfrc`), en région France Central.
+
+| Service | Type | Données stockées | Niveau d'accès | Réplication |
+|---|---|---|---|---|
+| Blob (conteneur `coffre`) | Objet | Justificatifs des utilisateurs, un préfixe par utilisateur | Privé, Hot puis Cool | ZRS |
+| Blob (conteneur `annonces-photos`) | Objet | Photos des annonces de dons | Privé, Hot | ZRS |
+| Blob (conteneur `medias-lille`) | Objet | Photos des lieux de la ville | Privé, Hot | ZRS |
+| Table | Table | `profils`, `etapes`, `annonces`, `heures` | Privé | ZRS |
+
+Le stockage objet (Blob) convient aux fichiers et aux images. Le stockage Table, une base NoSQL clé-valeur, convient aux données structurées et simples de l'application. Table Storage a été préféré à une base relationnelle ou à Cosmos DB pour son coût très faible et sa simplicité, suffisants pour le volume visé. Le stockage fichier, bloc et file d'attente n'a pas été retenu : une file d'attente constituerait une évolution possible pour découpler le dépôt d'une annonce du traitement de sa photo.
+
+### 3.3 Niveaux d'accès (Hot / Cool / Cold / Archive)
+
+Les conteneurs sont créés au niveau Hot, adapté aux données consultées fréquemment : c'est le cas des tables et des photos des lieux, lues à chaque visite.
+
+Le conteneur du coffre-fort fait exception. Un justificatif est déposé une fois puis rarement relu. Il passe donc automatiquement au niveau Cool après 90 jours sans accès, moins coûteux pour des données peu sollicitées. Ce passage repose sur le suivi du dernier accès, activé sur le compte de stockage.
+
+Les niveaux Cold et Archive n'ont pas été retenus : un justificatif doit pouvoir être récupéré immédiatement par l'utilisateur, alors que le niveau Archive impose un délai de réhydratation de plusieurs heures, incompatible avec cet usage.
+
+### 3.4 Règles de cycle de vie
+
+| Règle | Filtre (préfixe) | Action | Délai | Justification |
+|---|---|---|---|---|
+| `move-to-cool` | `coffre/` | Hot vers Cool | 90 jours sans accès | Réduire le coût des justificatifs peu consultés |
+| `delete-annonces` | `annonces-photos/` | Suppression | 30 jours après création | Les annonces expirent à J+30 : on garde des offres fraîches et on libère l'espace |
+
+Les règles de cycle de vie ne s'appliquent qu'aux Blobs. La suppression des entrées correspondantes dans la table des annonces est assurée par une fonction planifiée (voir la section 6), ce qui évite de laisser des données orphelines.
+
+Aucune règle d'archivage ni de suppression automatique n'a été appliquée au coffre-fort : la conservation des justificatifs relève du choix de l'utilisateur, qui peut supprimer ses données à tout moment.
+
+### 3.5 Choix de réplication
+
+| Option | Copies / zones | Coût relatif | Retenue ? | Justification |
+|---|---|---|---|---|
+| LRS | 3 copies, 1 datacenter | € | Non | Ne protège pas contre la panne d'un datacenter |
+| ZRS | 3 zones de disponibilité | €€ | Oui | Protège contre la panne d'un datacenter, données en France, coût raisonnable |
+| GRS | LRS + région secondaire | €€€ | Non | Protection maximale mais coût plus élevé ; envisagée comme évolution |
+
+La réplication ZRS a été retenue. Elle répartit les copies sur trois zones de disponibilité de la région France Central, ce qui protège contre la panne d'un centre de données tout en conservant les données en France. Sa disponibilité a été vérifiée sur l'abonnement Azure for Students utilisé.
+
+La réplication GRS a été envisagée pour les justificatifs, les plus critiques : comme la région jumelée de France Central est France South, elle garderait elle aussi les données sur le territoire français. Elle n'a pas été retenue pour cette première version en raison de son coût, mais constitue une évolution pertinente.
+
+### 3.6 Sécurisation de l'accès aux données
+
+L'accès au stockage combine plusieurs mesures :
+
+- **Authentification sans clé** : l'application et la fonction planifiée se connectent au stockage avec une identité managée, via `DefaultAzureCredential`. Aucune clé de compte n'est présente dans le code ni dans la configuration.
+- **Accès public désactivé** : aucun blob n'est accessible de façon anonyme. Le conteneur `medias-lille` lui-même est privé, et les images sont servies par une route de l'application qui vérifie les droits.
+- **Chiffrement** : les données sont chiffrées au repos par défaut (AES 256) et en transit, avec HTTPS obligatoire et TLS 1.2 au minimum.
+- **Restriction réseau** : les règles du compte refusent tout accès par défaut et n'autorisent que les sous-réseaux de l'application, des données et de la fonction, ainsi que les adresses IP des déployeurs. Un private endpoint place le point d'accès Blob dans le sous-réseau des données, avec une zone DNS privée associée au réseau virtuel.
+- **Contrôle d'accès au moindre privilège** : l'identité de l'application reçoit uniquement les rôles Storage Blob Data Contributor, Storage Table Data Contributor et Storage Blob Delegator, limités à ce compte. L'identité de la fonction planifiée reçoit seulement les deux rôles de données, sans le Blob Delegator dont elle n'a pas besoin.
+- **Partage sécurisé** : le lien de partage de 24 heures du coffre-fort est une User Delegation SAS, signée grâce à l'identité managée et non à une clé de compte. Il donne un accès en lecture seule à un seul fichier, pour une durée limitée.
 
 ## 4. Conception du calcul
 
@@ -352,27 +469,225 @@ Deux pièges d'OIDC ont été rencontrés : le refus de créer une application E
 
 ## 7. Sécurité, gouvernance et supervision
 
-*(Maroua. Décisions à intégrer)*
+*(Maroua)*
 
-- L'ACR `acrcap90prodfrc` est créé dans le module `security` (sorties `acr_name` et `acr_login_server`), utilisé par Rayan (variable `ACR_NAME` du workflow de publication, rôle `AcrPush` pour la CI) et par Godwin (VM).
-- Rôles de l'identité de l'application sur le stockage : `Storage Blob Data Contributor`, `Storage Table Data Contributor` et `Storage Blob Delegator` (liens de partage de 24 h en User Delegation SAS).
-- Key Vault `kv-cap90-prod-frc` en RBAC (pas d'*access policies*), pare-feu `Deny` : seuls `snet-app` (service endpoint `Microsoft.KeyVault`, PR #16) et les IP de `deployer_ips` sont autorisés. Le déployeur a `Key Vault Secrets Officer` (écriture du secret), l'application seulement `Key Vault Secrets User` (lecture). La suppression définitive n'est pas protégée (`purge_protection_enabled = false`), volontairement, pour permettre un `destroy` puis un redéploiement. Les journaux d'audit partent vers Log Analytics.
-- ACR en SKU Basic, compte admin désactivé : l'application a `AcrPull` et la CI `AcrPush` (variable `acr_push_principal_ids`, identité `id-cap90-github`), sans mot de passe. Limite : l'accès réseau reste public (le SKU Basic n'a pas de réseau privé).
-- `SECRET_KEY` générée par Terraform (`random_password`) et stockée dans le Key Vault, jamais dans le code ni dans un `.tfvars`. Elle est aussi présente dans le state, protégé (backend distant, accès restreint).
-- Variables à fournir hors Git pour l'apply : `TF_VAR_alert_email`, `TF_VAR_deployer_ips` (sans `/32`, avec l'IP de la personne qui applique, sinon l'écriture du secret échoue) et `TF_VAR_acr_push_principal_ids`.
-- Supervision (module `monitoring`) : Log Analytics (quota de 0,5 Go par jour), Application Insights, Action Group par e-mail, test de disponibilité de `/health` toutes les 5 minutes, alertes sur la disponibilité, les requêtes en échec et la latence, budget mensuel et tableau de bord. À vérifier à l'apply : `plan` non lancé au moment de la PR, et la date de début du budget (`2026-11-01`) peut être refusée si l'apply a lieu après novembre.
-- La Policy de tags obligatoires est prévue dans une PR séparée.
-- `SECRET_KEY` de l'application injectée depuis le Key Vault ; chaîne de connexion Application Insights ; identité managée **user-assigned** (décision de Maroua) ; les rôles Storage sont attribués par le module de Hafsatou à partir de `module.security.app_identity_principal_id`.
+### 7.1 Modèle d'identité
+
+L'application n'utilise aucun identifiant d'authentification statique. Ses composants s'authentifient auprès d'Azure à l'aide d'identités managées, et leurs autorisations sont gérées au moyen du contrôle d'accès basé sur les rôles (RBAC).
+
+**Identité de l'application (user-assigned).** Une identité managée de type user-assigned (`id-cap90-prod-frc-app`) est créée dans le module `security`. La machine virtuelle l'utilise pour récupérer l'image depuis l'Azure Container Registry (ACR), récupérer le secret depuis le Key Vault et accéder au stockage. La variable d'environnement `AZURE_CLIENT_ID` permet à `DefaultAzureCredential` de sélectionner cette identité.
+
+**Pourquoi user-assigned plutôt que system-assigned.**
+
+| Critère | System-assigned | User-assigned |
+|---|---|---|
+| Cycle de vie | Liée à la VM : supprimée et recréée avec elle | Indépendante de la VM |
+| Rôles RBAC | À réattribuer après recréation | Attribués à l'avance et conservés |
+| Recréation de la VM | Nécessite de nouvelles attributions de rôles | Les attributions existantes sont conservées |
+| Partage entre ressources | Non adaptée au partage entre plusieurs ressources | Peut être associée à plusieurs ressources |
+
+La VM utilise une offre Spot et peut être évincée ou recréée lors des opérations de destruction et de redéploiement. Avec une identité de type system-assigned, les rôles RBAC devraient être réattribués à chaque recréation de la VM. Le choix d'une identité de type user-assigned permet de conserver les attributions de rôles existantes et de simplifier le redéploiement de la VM.
+
+**Identité séparée pour la Function.** La Function utilise sa propre identité managée (`id-cap90-prod-frc-func`), distincte de celle de l'application. Cette séparation respecte le principe du moindre privilège : chaque composant dispose uniquement des autorisations nécessaires à son fonctionnement. L'identité de la Function ne possède notamment pas le rôle Storage Blob Delegator, contrairement à l'identité de l'application, qui utilise ce rôle pour les opérations de délégation d'accès au stockage.
+
+**Identité de la CI.** GitHub Actions s'authentifie auprès d'Azure par fédération d'identité OIDC à l'aide de l'identité managée `id-cap90-github`. Aucun mot de passe ni secret client n'est stocké dans GitHub. Les valeurs conservées dans les variables de configuration (identifiants de l'abonnement, du tenant et du client, ainsi que le nom de l'ACR) sont des identifiants nécessaires à la connexion, mais ne constituent pas des secrets d'authentification.
+
+**Identités des Azure Policies.** Chaque assignation de stratégie Azure utilisant l'effet Modify dispose d'une identité managée de type system-assigned. Chaque identité reçoit le rôle RBAC Contributor au niveau du groupe de ressources afin de pouvoir appliquer les modifications de tags sur les ressources concernées.
+
+*Figure 7.1 – Identités managées utilisées par l'application et l'Azure Function. (capture à ajouter, voir [`captures.md`](captures.md))*
+
+### 7.2 Attributions RBAC
+
+Les autorisations sont attribuées selon le principe du moindre privilège. Chaque identité dispose uniquement des permissions nécessaires à son fonctionnement. La portée de chaque attribution RBAC est limitée à la ressource concernée ou, lorsque cela est nécessaire, au groupe de ressources.
+
+| Identité | Rôle | Portée | Justification |
+|---|---|---|---|
+| Identité de l'application | AcrPull | ACR `acrcap90prodfrc` | Récupérer l'image Docker sans droit de publication |
+| Identité de l'application | Key Vault Secrets User | Key Vault `kv-cap90-prod-frc` | Lire les secrets sans pouvoir les modifier |
+| Identité de l'application | Storage Blob Data Contributor | Compte `stcap90prodfrc` | Lire et écrire les fichiers |
+| Identité de l'application | Storage Table Data Contributor | Compte `stcap90prodfrc` | Lire et écrire les données dans les tables |
+| Identité de l'application | Storage Blob Delegator | Compte `stcap90prodfrc` | Générer des liens de partage temporaires (User Delegation SAS) |
+| Identité de la Function | Storage Table Data Contributor, Storage Blob Data Contributor | Compte `stcap90prodfrc` | Accéder aux données nécessaires au traitement, sans droit de délégation |
+| Identité de la Function | Storage Blob Data Owner | Compte de stockage d'exécution de la Function | Assurer le fonctionnement du plan Flex Consumption |
+| Identité de la CI (`id-cap90-github`) | AcrPush | ACR `acrcap90prodfrc` | Publier les images Docker |
+| Personne qui lance `terraform apply` | Key Vault Secrets Officer | Key Vault | Créer et gérer le secret applicatif lors du déploiement |
+| Identités des policies | Contributor | Groupe de ressources | Autoriser la modification des tags par les stratégies Azure |
+| Identité de la CI (`id-cap90-github`) | Website Contributor | Azure Function | Permettre le déploiement de la Function par GitHub Actions |
+
+**Vérification des attributions RBAC.** Les attributions RBAC des identités applicatives ne sont pas définies au niveau de l'abonnement. Leurs portées sont limitées aux ressources concernées ou, lorsque cela est nécessaire, au groupe de ressources. Cette organisation réduit les privilèges accordés et limite les risques d'accès non autorisé.
+
+Les rôles relatifs au stockage sont attribués par le module Terraform `storage`, qui reçoit les identifiants des identités (`principal_id`) en entrée. Cette organisation centralise les attributions RBAC liées au stockage et évite les doublons entre les modules `security` et `storage`.
+
+Après le déploiement, les attributions RBAC de l'identité managée de l'application (`id-cap90-prod-frc-app`) ont été vérifiées dans le portail Azure, dans la rubrique « Attributions de rôles Azure ». Les cinq rôles attendus sont présents sur les ressources correspondantes : AcrPull, Key Vault Secrets User, Storage Blob Data Contributor, Storage Table Data Contributor et Storage Blob Delegator.
+
+*Figure 7.2 – Vérification des attributions RBAC. (capture à ajouter)*
+
+### 7.3 Gestion des secrets
+
+**Secret applicatif.** La clé `SECRET_KEY`, nécessaire au démarrage de l'application, est générée par Terraform à l'aide de la ressource `random_password` (50 caractères), puis stockée dans Azure Key Vault sous le nom `secret-key`. Elle n'apparaît dans aucun fichier du dépôt GitHub ni dans aucun fichier `.tfvars`. Au démarrage, la VM récupère cette clé depuis Key Vault à l'aide de son identité managée, puis la transmet au conteneur sous forme de variable d'environnement. L'application ne lit pas directement Key Vault : la variable `KEY_VAULT_URL` est prévue dans le contrat d'interface, mais elle n'est pas encore utilisée par le code de l'application.
+
+**Configuration du Key Vault.**
+
+- Modèle d'autorisation RBAC, sans access policies.
+- Pare-feu en `Deny` par défaut. Sont autorisés : le sous-réseau `snet-app` (service endpoint `Microsoft.KeyVault`), les IP des déployeurs, et les services Azure de confiance (`bypass = AzureServices`).
+- Suppression logique de 7 jours.
+- Journaux d'audit (`AuditEvent`) envoyés vers Log Analytics.
+
+**Valeurs fournies hors Git.** L'adresse e-mail utilisée pour les alertes et les adresses IP des déployeurs sont transmises à Terraform au moyen de variables d'environnement lors de l'exécution de la commande `terraform apply`. Ces informations ne sont enregistrées ni dans le dépôt GitHub public, ni dans les fichiers `.tfvars`, ni dans le code source.
+
+**Contrôles.** Une analyse avec Gitleaks est exécutée automatiquement à chaque Pull Request afin de détecter d'éventuels secrets (clés API, mots de passe ou jetons d'authentification) dans les fichiers du dépôt. La vérification doit réussir pour que la Pull Request puisse être fusionnée.
+
+**Options écartées.**
+
+| Option | Raison du rejet |
+|---|---|
+| Secret en variable d'environnement dans le code ou le `.tfvars` | Secret visible dans Git |
+| Secret dans GitHub Secrets, injecté au déploiement | Le secret ne vit pas dans Azure et ne bénéficie ni de l'audit ni du RBAC |
+| Access policies du Key Vault | Modèle ancien, moins fin que le RBAC et séparé du reste des rôles Azure |
+| Private endpoint pour le Key Vault | Plus robuste, mais coûte environ 7 $ par mois et demande une zone DNS privée. Le service endpoint est gratuit et suffisant ici |
+
+**Limites assumées.** La valeur de `SECRET_KEY` est également enregistrée dans le fichier d'état Terraform (*Terraform State*). Celui-ci est stocké dans un compte de stockage privé et bénéficie du chiffrement au repos. La protection contre la purge (*Purge Protection*) du Key Vault est désactivée afin de faciliter les opérations de destruction et de redéploiement de l'infrastructure.
+
+### 7.4 Tags obligatoires
+
+Trois tags sont utilisés pour identifier les ressources et faciliter leur suivi :
+
+| Tag | Valeur | Description |
+|---|---|---|
+| `owner` | `team-cap90` | Identifier l'équipe responsable de la ressource |
+| `project` | `cap90` | Identifier le projet et faciliter le suivi des coûts associés |
+| `environment` | `prod` | Identifier l'environnement de déploiement |
+
+Les trois tags sont définis de manière centralisée dans le fichier racine Terraform (`local.tags`), à partir des variables `owner`, `project` et `environment`. Ils sont ensuite transmis à chaque module à l'aide du paramètre `tags`. Les ressources gérées par Terraform reçoivent ainsi une nomenclature cohérente, sans duplication de la définition des tags. Une stratégie Azure Policy complète ce dispositif pour les ressources créées hors Terraform.
+
+*Figure 7.4 – Tags de gouvernance appliqués au groupe de ressources Azure. (capture à ajouter)*
+
+### 7.5 Stratégies Azure Policy
+
+Trois assignations de la stratégie intégrée *Inherit a tag from the resource group if missing* sont configurées afin de garantir la présence des trois tags obligatoires.
+
+| Stratégie | Portée | Objectif |
+|---|---|---|
+| Inherit a tag from the resource group if missing — `owner` | `rg-cap90-prod-frc` | Ajouter le tag `owner` manquant à partir du groupe de ressources |
+| Inherit a tag from the resource group if missing — `project` | `rg-cap90-prod-frc` | Ajouter le tag `project` manquant à partir du groupe de ressources |
+| Inherit a tag from the resource group if missing — `environment` | `rg-cap90-prod-frc` | Ajouter le tag `environment` manquant à partir du groupe de ressources |
+
+Une tâche de remédiation (*remediation task*) est créée pour chaque assignation afin de corriger les ressources déjà existantes qui ne possèdent pas les tags attendus. Chaque assignation dispose d'une identité managée de type system-assigned, à laquelle le rôle RBAC Contributor est attribué au niveau du groupe de ressources. Ce rôle fournit les autorisations nécessaires à l'application de la stratégie Azure Policy.
+
+**Comparaison des effets possibles.**
+
+| Effet | Comportement | Avantage | Inconvénient |
+|---|---|---|---|
+| Deny | Refuse la création d'une ressource non conforme. | Garantit le respect des règles dès le déploiement. | Peut bloquer certains déploiements, notamment si une ressource comme le disque système de la VM ne reçoit pas les tags attendus. |
+| Audit | Signale les ressources non conformes sans bloquer leur création. | Permet de surveiller la conformité sans perturber les déploiements. | Ne corrige pas automatiquement les ressources non conformes. |
+| Modify | Ajoute les tags manquants à partir de ceux du groupe de ressources. | Corrige automatiquement les tags manquants sans bloquer les déploiements. | N'écrase pas les tags existants et dépend de la présence des tags sur le groupe de ressources. |
+
+L'effet Modify a été retenu afin de corriger automatiquement les tags manquants sans bloquer les déploiements. L'effet Deny a été écarté car certaines ressources Azure, comme le disque système de la VM, peuvent être créées sans tags lors de leur provisionnement. L'effet Audit n'a pas été retenu car il se limite à signaler les ressources non conformes sans les corriger automatiquement.
+
+**Application et vérification.** La PR #30, qui introduit les trois assignations de stratégie, leurs identités managées et les tâches de remédiation, a été fusionnée puis appliquée avec Terraform. L'exécution de `terraform apply` a créé neuf ressources, sans modification ni suppression de ressources existantes.
+
+La conformité des ressources sera vérifiée dans le portail Azure, dans la rubrique Azure Policy → Compliance, au niveau du groupe de ressources, après l'exécution des tâches de remédiation.
+
+*Figure 7.5 – État de conformité des stratégies Azure Policy appliquées aux tags obligatoires. (capture à ajouter)*
+
+### 7.6 Supervision
+
+Le module `monitoring` déploie les éléments suivants :
+
+- **Log Analytics** (`log-cap90-prod-frc`) : offre Pay-as-you-go, durée de rétention de 30 jours et quota journalier de 0,5 Go afin de maîtriser les coûts.
+- **Application Insights** (`appi-cap90-prod-frc`) : configuration de type *workspace-based*. Les données sont stockées dans le workspace Log Analytics et peuvent être interrogées à l'aide du langage KQL.
+- **Paramètres de diagnostic de Key Vault** : les événements d'audit sont envoyés vers Log Analytics.
+- **Test de disponibilité** (`wt-cap90-prod-frc-health`) : une requête HTTP GET sur le point de terminaison `/health` est exécutée toutes les cinq minutes depuis trois régions.
+- **Action Group** (`ag-cap90-prod-frc`) : permet l'envoi de notifications par e-mail en cas de déclenchement d'une alerte.
+
+La variable `APPLICATIONINSIGHTS_CONNECTION_STRING` est prévue dans le contrat d'interface de l'application. Toutefois, son utilisation effective par le code n'étant pas confirmée, la télémétrie applicative ne peut pas être considérée comme entièrement validée. La réception des données de télémétrie dans Application Insights doit être vérifiée dans le portail Azure, notamment via Live Metrics ou Logs.
+
+**Correctif apporté.** Azure ajoute automatiquement un tag système de type `hidden-link` au test de disponibilité. Cette modification entraînait un écart permanent dans le résultat de `terraform plan`, même en l'absence de changement volontaire de configuration. Pour éviter cette différence récurrente, un bloc `lifecycle { ignore_changes = [tags] }` a été ajouté afin que Terraform ignore les modifications des tags effectuées automatiquement par Azure (PR #29).
+
+### 7.7 Règles d'alerte
+
+Plusieurs règles d'alerte sont configurées pour suivre la disponibilité, les erreurs HTTP, la latence et la consommation du budget.
+
+| Alerte | Signal | Condition | Sévérité | Fenêtre | Fréquence |
+|---|---|---|---|---|---|
+| Disponibilité | `availabilityResults/availabilityPercentage` (moyenne) | Inférieure à 90 % | 1 – Critique | 15 min | 5 min |
+| Erreurs HTTP | `requests/failed` (nombre) | Supérieur à 5 | 2 – Erreur | 5 min | 1 min |
+| Latence | `requests/duration` (moyenne) | Supérieure à 2 000 ms | 3 – Avertissement | 15 min | 5 min |
+| Budget | Budget mensuel du groupe de ressources | 80 % consommé (réel) et 100 % (prévisionnel) sur 50 $ | — | Mensuelle | Mensuelle |
+
+L'alerte « Erreurs HTTP » s'appuie sur la métrique `requests/failed`, qui comptabilise les requêtes en échec, notamment les réponses HTTP dont le code est supérieur ou égal à 400. Cette métrique ne permet donc pas d'isoler uniquement les erreurs serveur 5xx. Une détection plus précise nécessiterait une requête KQL filtrant les codes de réponse HTTP concernés.
+
+*Figure 7.7 – Règles d'alerte configurées dans Azure Monitor. (capture à ajouter)*
+
+### 7.8 Tableau de bord
+
+Le tableau de bord `dash-cap90-prod-frc` est déployé à l'aide de Terraform. Il regroupe une description du service, le nombre total de requêtes et le nombre de requêtes en échec. Ces indicateurs permettent de suivre rapidement l'activité de l'application et d'identifier d'éventuels problèmes de réponse.
+
+*Figure 7.8 – Tableau de bord de supervision Azure. (capture à ajouter ; numérotée 7.5 dans le Word, doublon avec la figure de conformité)*
+
+### 7.9 Limites de cette section
+
+Les choix techniques présentés comportent plusieurs limites :
+
+- **Gestion des secrets** : la valeur de `SECRET_KEY` est présente dans le fichier d'état Terraform (*Terraform State*). Celui-ci doit donc rester privé et bénéficier d'une protection renforcée.
+- **Protection du Key Vault** : la protection contre la purge (*Purge Protection*) est désactivée afin de faciliter les opérations de destruction et de redéploiement de l'infrastructure.
+- **Azure Container Registry** : l'ACR utilise le niveau Basic, qui ne permet pas de configurer un accès réseau privé.
+- **Surveillance des erreurs HTTP** : l'alerte utilise la métrique `requests/failed`, qui comptabilise les réponses HTTP en échec sans distinguer uniquement les erreurs serveur 5xx.
+- **Accès au Key Vault** : sa protection réseau repose sur un Service Endpoint et non sur un Private Endpoint.
+- **Gestion des droits de l'équipe** : les autorisations RBAC et les droits liés aux stratégies Azure (Azure Policy) accordés aux membres de l'équipe peuvent être plus étendus que ceux des identités applicatives.
+- **Télémétrie applicative** : l'envoi direct de données de télémétrie par le code de l'application vers Application Insights reste à confirmer.
+- **Clés d'accès du compte de stockage** : les clés d'accès du compte de stockage restent activées (`shared_access_key_enabled = true`), ce qui constitue une limite par rapport à une authentification reposant exclusivement sur les identités managées.
+- **Droits du déployeur** : le rôle Key Vault Secrets Officer dépend de l'identité qui exécute `terraform apply`. Un changement de déployeur peut entraîner le remplacement de cette attribution RBAC.
 
 ## 8. Analyse des coûts
 
-*(Maroua. Éléments déjà connus à intégrer)*
+*(Maroua)*
 
-- Calcul : la VM est en Spot (même taille `Standard_F1als_v7`), nettement moins chère qu'une VM à la demande ; elle est aussi la seule option possible avec le quota de l'abonnement étudiant.
+Les estimations de coûts sont exprimées en dollars américains (USD) pour la région Azure France Central. Elles constituent des ordres de grandeur et ne représentent pas une facture réelle. Les montants dépendent notamment de la durée de fonctionnement des ressources, du volume de données stockées, du trafic réseau et du niveau d'utilisation des services. Les tarifs peuvent également varier selon les conditions tarifaires Azure.
 
-- Réseau : la passerelle NAT Standard coûte environ 33 $ par mois, plus son IP publique ; le Load Balancer Standard et son IP publique s'ajoutent. L'`apply` est fait avec la VM, puis un `destroy` est prévu après la correction, pour limiter la consommation du crédit Azure for Students.
-- Alternative à étudier : une *outbound rule* sur le Load Balancer donnerait la sortie Internet sans passerelle NAT, pour un coût moindre, avec le risque d'épuisement des ports SNAT.
-- Stockage : ZRS (plus cher que LRS), conservé après vérification de sa disponibilité.
+| Ressource | SKU / niveau | Usage | Coût mensuel estimé (USD) |
+|---|---|---|---|
+| Machine virtuelle | Standard_F1als_v7, Spot | 1 VM, 730 h | 8 à 11 $ |
+| Disque de la VM | Standard SSD | 1 disque | 2 à 3 $ |
+| Load Balancer | Standard | 1 | Environ 18 $ |
+| IP publiques | Standard, statiques | 2 IP | Environ 7 $ |
+| NAT Gateway | Standard | 1 | Environ 33 $ |
+| Private Endpoint Blob | Standard | 1 | Environ 7 $ |
+| Azure Function | Flex Consumption | 1 exécution par nuit | À vérifier |
+| Stockage d'exécution de la Function | Azure Storage | Faible utilisation | Moins de 0,10 $ |
+| Container Registry | Basic | 1 registre | Environ 5 $ |
+| **Sous-total des ressources chiffrées** | | | **Environ 80,10 à 84,10 $** |
+
+**Analyse des coûts estimés.** Les estimations disponibles permettent d'identifier les principaux postes de dépenses de l'infrastructure. Les quatre ressources suivantes — Load Balancer, IP publiques, NAT Gateway et Private Endpoint Blob — représentent environ 65 USD par mois. En ajoutant le Container Registry (environ 5 USD), le sous-total atteint environ 70 USD par mois, hors machine virtuelle, disque, stockage, Function, supervision, tests de disponibilité et alertes.
+
+En intégrant la machine virtuelle et son disque, estimés respectivement entre 8 et 11 USD et entre 2 et 3 USD par mois, ainsi que le stockage d'exécution de la Function (moins de 0,10 USD), le sous-total des ressources chiffrées atteint environ 80,10 à 84,10 USD par mois. Ce calcul considère le coût de la Function comme nul ou négligeable ; celui-ci reste à confirmer selon l'utilisation et les éventuelles franchises gratuites. Ce montant demeure une estimation partielle et ne représente pas le coût total de l'infrastructure, car plusieurs services ne sont pas encore chiffrés.
+
+**Observation des coûts en conditions réelles.** La mesure réalisée par l'équipe en conditions réelles fait apparaître un coût d'environ 2,5 USD par jour lorsque le Load Balancer, la NAT Gateway et la machine virtuelle sont déployés simultanément. Cette valeur correspond à une observation ponctuelle et dépend notamment de la durée réelle de fonctionnement des ressources. Elle ne doit donc pas être confondue avec une estimation mensuelle calculée sur la base d'une infrastructure active 24 h/24.
+
+*Figure 8.1 – Estimation des coûts. (capture à ajouter)*
+
+### 8.1 Hypothèses
+
+- Une seule machine virtuelle (VM), considérée comme fonctionnant en continu sur une période de 730 heures pour l'estimation mensuelle.
+- Un trafic faible, correspondant à un projet de démonstration utilisé par quelques utilisateurs.
+- Un volume limité de données stockées, estimé à quelques gigaoctets.
+- Une utilisation limitée des services de supervision et de la Function, dont les coûts dépendent du volume de logs ingérés et du nombre d'exécutions.
+
+En pratique, l'infrastructure n'est pas déployée en permanence. L'équipe exécute la commande `terraform destroy` lorsqu'elle ne travaille pas sur le projet, ce qui réduit fortement la facture réelle par rapport à une estimation mensuelle basée sur un fonctionnement continu. Cette économie dépend toutefois des ressources conservées et des éventuels coûts qui continuent à être facturés après la destruction.
+
+### 8.2 Pistes d'optimisation
+
+**NAT Gateway.** La NAT Gateway représente l'un des principaux postes de coût. Elle permet à la VM d'accéder à Internet, notamment pour installer Docker et télécharger l'image du conteneur. Pour un environnement de démonstration, il serait possible de la supprimer lorsque l'accès Internet sortant n'est plus nécessaire, ou de la remplacer par une IP publique associée à la VM. Cette dernière solution pourrait réduire certains coûts, mais augmenterait la surface d'exposition réseau et nécessiterait des règles de sécurité adaptées.
+
+**VM Spot.** L'utilisation d'une VM Spot permet de réduire le coût de calcul par rapport à une VM classique. En contrepartie, Azure peut interrompre cette VM en fonction de la disponibilité des capacités. Ce compromis est acceptable pour un projet de démonstration, mais moins adapté à une application de production nécessitant une disponibilité continue.
+
+**Destruction de l'infrastructure hors période de travail.** L'exécution de `terraform destroy` lorsque l'infrastructure n'est pas utilisée constitue le principal levier de réduction des coûts dans le cadre de cet abonnement étudiant. Le redéploiement est ensuite réalisé avec Terraform. Les données nécessaires doivent toutefois être sauvegardées avant la destruction afin d'éviter toute perte.
+
+**Supervision.** La fréquence du test de disponibilité et le nombre de régions utilisées peuvent être réduits pour limiter les coûts. Le quota journalier d'ingestion de Log Analytics, fixé à 0,5 Go, ainsi que la rétention des données de 30 jours permettent également de maîtriser les dépenses liées à la supervision.
+
+**Budget et alertes de coût.** Un budget mensuel de 50 USD est configuré pour le groupe de ressources. Des alertes sont prévues à 80 % de consommation réelle et à 100 % de consommation prévisionnelle afin de prévenir l'équipe et d'anticiper les éventuels dépassements. Ces alertes permettent de suivre les dépenses, mais ne bloquent pas automatiquement la consommation.
+
+**Tags.** Les tags `project` et `owner` permettent d'identifier les ressources associées au projet et à l'équipe dans Azure Cost Management. Ils facilitent l'analyse et le suivi des coûts, sans réduire directement les dépenses.
 
 ## 9. Limites et enseignements tirés
 
