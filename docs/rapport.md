@@ -1,4 +1,4 @@
-<p align="center"><img src="images/logo-junia.png" alt="JUNIA, Grande école d'ingénieurs" width="280"></p>
+<p align="left"><img src="images/logo-junia.png" alt="JUNIA, Grande école d'ingénieurs" width="280"></p>
 
 # Rapport de rendu – Projet Cloud Computing : Cap90
 
