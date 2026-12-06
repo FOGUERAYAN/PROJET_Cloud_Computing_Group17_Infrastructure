@@ -962,9 +962,9 @@ Ensuite, supprimer à la main ce qui est hors Terraform : `az group delete --nam
 | Membre | Outil | Usage | Validation |
 |---|---|---|---|
 | Rayan | Claude Code | Analyse des deux dépôts, diagnostic des conflits de la PR #1, protection de `main`, CODEOWNERS, squash seul, workflows CI (ruff, pytest, build Docker, gitleaks, terraform, actionlint), publication de l'image et déploiement de la Function par OIDC, relecture technique des PR des autres membres, contrat d'interface, rapport, captures | Relu par Rayan ; actions Azure et GitHub (secrets, variables, identifiant fédéré, protections, merges) exécutées après accord explicite |
-| Godwin | Claude Code (mention dans la PR #39) | *(à compléter : réseau, VM, Function, diagnostic des erreurs d'apply)* | *(à compléter)* |
-| Hafsatou | *(à compléter)* | *(application, stockage, Function)* | *(à compléter)* |
-| Maroua | *(à compléter)* | *(sécurité, supervision, policy)* | *(à compléter)* |
+| Godwin | Claude Code (mention « Generated with Claude Code » dans la PR #39) | Travaux concernés : réseau, VM, Function. Détail de l'usage non précisé par l'intéressé à la date du rendu | Relecture de ses PR par le code owner, `terraform plan` collé dans les PR, vérification dans le portail Azure |
+| Hafsatou | Aucun outil d'IA identifié dans l'historique des dépôts (PR et commits) | Travaux concernés : application, stockage, Function. Déclaration individuelle non fournie à la date du rendu | Relecture de ses PR par le code owner, tests et lint de la CI |
+| Maroua | Aucun outil d'IA identifié dans l'historique des dépôts (PR et commits) | Travaux concernés : sécurité, supervision, policy. Déclaration individuelle non fournie à la date du rendu | Relecture de ses PR par le code owner, `terraform plan` collé dans les PR |
 
 **Garde-fous.** Les PR passent par une review humaine (1 approbation, code owner obligatoire, CI verte requise, squash seul). Les remarques de relecture sont écrites dans les reviews, avec la distinction bloquant / non bloquant. Les changements d'infrastructure passent par un `terraform plan` collé dans la PR avant l'`apply`, fait à la main par un membre de l'équipe.
 
